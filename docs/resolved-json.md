@@ -32,7 +32,7 @@ The current format is `"version": 1`. Fields may be added within a version; anyt
   "sources": { "review-loop": { "round_cap": "default", "issue_tracker": "shared setting" } },
   "context": { "<skill dir>": [{ "file": "docs/review-lessons.md", "when": "a reviewer fails twice" }] },
   "dirs": { "heyhoomin/skills": "skill-solidly/packages/heyhoomin-skills" },
-  "wrappers": [".claude/skills/review-round/SKILL.md"]
+  "wrappers": [".agents/skills/review-round/SKILL.md", ".claude/skills/review-round"]
 }
 ```
 
@@ -43,7 +43,7 @@ The current format is `"version": 1`. Fields may be added within a version; anyt
 | `bindings` | Every param of every package, **defaults included**: a package never needs its own copy of its defaults. Values are plain JSON, `null` for an unset optional param, `{ "skill": path }` or `{ "file": path }` for references, lists for `list<…>`. Paths are relative to the repo root. |
 | `sources` | Where each binding came from: `consumer argument`, `shared setting` or `default`. |
 | `context` | Extra reading the consumer attached to a skill, keyed by the skill's folder, each with the condition for reading it. |
-| `dirs`, `wrappers` | Bookkeeping for `sync` (stable folder names, wrappers it owns). |
+| `dirs`, `wrappers` | Bookkeeping for `sync` (stable folder names, wrappers it owns: files, and the `.claude/skills/<name>` symlinks to them). |
 
 ## Reading it from a package
 

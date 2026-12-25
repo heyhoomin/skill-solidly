@@ -3,8 +3,8 @@
 // invocation); everything else stays a building block the agent never sees.
 // Each wrapper has a generated block (rewritten by sync) and a consumer block
 // below it that the composer never touches.
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import YAML from 'yaml';
 import { RESOLVED, skillFrontmatter, TARGETS } from './manifest.mjs';
 
@@ -56,20 +56,38 @@ export function wrapperFile(existing, { frontmatter, block }) {
 }
 
 /**
- * Every wrapper file sync should write: path -> content. A skill enabled with
- * `invocation: explicit` is written only for targets that can keep a skill
- * off the model's own choices (Claude Code: disable-model-invocation).
+ * Every wrapper sync should write: path -> { content } for a real file, or
+ * { link } for a symlink. One file per skill, never a copy: when both targets
+ * are on, the wrapper lives in the cross-agent folder (.agents/skills) and
+ * .claude/skills/<name> is a relative symlink to its folder. A skill enabled
+ * with `invocation: explicit` only exists for Claude Code (the one target that
+ * can keep a skill off the model's own choices, with disable-model-invocation),
+ * so it is a real file in .claude/skills and is not written for Codex.
  */
 export function plannedWrappers(root, graph) {
-  const files = new Map();
+  const plan = new Map();
+  const targets = graph.consumer.targets;
+  const shared = targets.includes('codex') ? 'codex' : null;
   for (const entry of graph.surface) {
-    for (const target of graph.consumer.targets) {
-      if (entry.invocation === 'explicit' && target !== 'claude') continue;
+    const fileFor = (target) => {
       const path = `${TARGETS[target]}/${entry.as}/SKILL.md`;
       const full = join(root, path);
-      const existing = existsSync(full) ? readFileSync(full, 'utf8') : null;
-      files.set(path, wrapperFile(existing, renderWrapper(root, graph.resolved, entry, target)));
+      const existing = existsSync(full) && !lstatSync(dirname(full)).isSymbolicLink() ? readFileSync(full, 'utf8') : null;
+      plan.set(path, { content: wrapperFile(existing, renderWrapper(root, graph.resolved, entry, target)) });
+    };
+    if (entry.invocation === 'explicit') {
+      if (targets.includes('claude')) fileFor('claude');
+      continue;
+    }
+    if (shared) fileFor(shared);
+    for (const target of targets) {
+      if (target === shared) continue;
+      if (!shared) fileFor(target);
+      else plan.set(`${TARGETS[target]}/${entry.as}`, { link: linkTarget(TARGETS[target], TARGETS[shared], entry.as) });
     }
   }
-  return files;
+  return plan;
 }
+
+/** The relative symlink target from <from>/<name> to <to>/<name>. */
+export const linkTarget = (from, to, name) => join(relative(join(from, name, '..'), to), name);

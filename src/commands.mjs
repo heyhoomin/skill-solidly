@@ -1,5 +1,5 @@
 // The composer's commands: init, sync, sync --frozen, check.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { git, gitlink, initSubmodules, submodulesUnder } from './git.mjs';
 import { loadConsumer, MANIFEST, PACKAGES_DIR, RESOLVED, skillsOf, STATE_DIR } from './manifest.mjs';
@@ -8,6 +8,35 @@ import { BEGIN, END, plannedWrappers } from './wrappers.mjs';
 
 const readResolved = (root) =>
   existsSync(join(root, RESOLVED)) ? JSON.parse(readFileSync(join(root, RESOLVED), 'utf8')) : null;
+
+const isLink = (full) => {
+  try {
+    return lstatSync(full).isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Point <path> at <target> with a relative symlink. A folder in the way is
+ * replaced only if it is an old copy sync wrote (its SKILL.md has our block);
+ * anything else is the consumer's own skill and is never touched.
+ */
+function writeLink(root, path, target) {
+  const full = join(root, path);
+  if (isLink(full)) {
+    if (readlinkSync(full) === target) return;
+    rmSync(full);
+  } else if (existsSync(full)) {
+    const skill = join(full, 'SKILL.md');
+    if (!existsSync(skill) || !readFileSync(skill, 'utf8').includes(BEGIN)) {
+      throw new Error(`${path} is a skill skill-solidly did not write; rename it or give the enabled skill another "as"`);
+    }
+    rmSync(full, { recursive: true, force: true });
+  }
+  mkdirSync(dirname(full), { recursive: true });
+  symlinkSync(target, full, 'dir');
+}
 
 function writeFile(root, path, content) {
   const full = join(root, path);
@@ -45,15 +74,20 @@ export function sync(root, { prune = false, log = console.log } = {}) {
 
   // Wrappers sync wrote before but no longer plans are removed, if still ours.
   for (const old of previous?.wrappers ?? []) {
+    if (files.has(old)) continue;
     const full = join(root, old);
-    if (!files.has(old) && existsSync(full) && readFileSync(full, 'utf8').includes(BEGIN)) {
+    if (isLink(full)) {
+      rmSync(full);
+      log(`remove ${old}`);
+    } else if (existsSync(full) && readFileSync(full, 'utf8').includes(BEGIN)) {
       rmSync(dirname(full), { recursive: true, force: true });
       log(`remove ${old}`);
     }
   }
-  for (const [path, content] of files) {
-    writeFile(root, path, content);
-    log(`write ${path}`);
+  for (const [path, want] of files) {
+    if (want.link) writeLink(root, path, want.link);
+    else writeFile(root, path, want.content);
+    log(want.link ? `link ${path} -> ${want.link}` : `write ${path}`);
   }
   const resolved = { ...graph.resolved, wrappers: [...files.keys()].sort() };
   writeFile(root, RESOLVED, `${JSON.stringify(resolved, null, 2)}\n`);
@@ -172,10 +206,14 @@ export function check(root) {
 
   // Wrappers match what sync would write.
   const planned = plannedWrappers(root, graph);
-  for (const [path, content] of planned) {
+  for (const [path, want] of planned) {
     const full = join(root, path);
-    if (!existsSync(full)) problems.push(`${path}: wrapper missing; run "skill-solidly sync"`);
-    else if (generatedPart(readFileSync(full, 'utf8')) !== generatedPart(content)) problems.push(`${path}: generated block differs from what sync writes`);
+    if (want.link) {
+      if (!isLink(full)) problems.push(`${path}: should be a symlink to ${want.link}; run "skill-solidly sync"`);
+      else if (readlinkSync(full) !== want.link) problems.push(`${path}: links to ${readlinkSync(full)}, not ${want.link}`);
+      else if (!existsSync(join(full, 'SKILL.md'))) problems.push(`${path}: symlink is broken (on Windows, clone with core.symlinks=true)`);
+    } else if (!existsSync(full)) problems.push(`${path}: wrapper missing; run "skill-solidly sync"`);
+    else if (generatedPart(readFileSync(full, 'utf8')) !== generatedPart(want.content)) problems.push(`${path}: generated block differs from what sync writes`);
   }
   return problems;
 }

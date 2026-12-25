@@ -126,7 +126,14 @@ peers:                                # things the consumer must provide; checke
 
 ## Wrappers
 
-For each enabled skill and target, sync writes a `SKILL.md` into the agent's skill folder (`.claude/skills/` for Claude Code, `.agents/skills/` for Codex):
+For each enabled skill, sync writes one `SKILL.md`, never a copy per agent. It goes in the cross-agent folder, `.agents/skills/<name>/`, which Codex and other agents read. Claude Code reads `.claude/skills/`, so there sync makes `<name>` a relative symlink to `../../.agents/skills/<name>`. The link is per skill, so skills you wrote yourself in `.claude/skills/` are left alone, and sync refuses to replace one. Two exceptions:
+
+- A skill enabled with `invocation: explicit` is Claude Code only (it is the target that can keep a skill off the model's own choices), so it is a real file in `.claude/skills/` and is not written to `.agents/skills/`.
+- With `targets: [claude]` alone, wrappers are real files in `.claude/skills/`.
+
+On Windows, clone with `git config core.symlinks true` (and Developer Mode on) so the links check out as links; `skill-solidly check` reports a broken one.
+
+A wrapper looks like this:
 
 ```markdown
 ---

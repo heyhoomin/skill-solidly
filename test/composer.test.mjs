@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, test } from 'node:test';
 import { bindings, check, packagePath, sync, syncFrozen } from '../src/commands.mjs';
 import { fakeGithub, sh, skill } from './helpers.mjs';
+import { BEGIN, END } from '../src/wrappers.mjs';
 
 const quiet = { log: () => {} };
 const read = (dir, path) => readFileSync(join(dir, path), 'utf8');
@@ -140,6 +141,40 @@ describe('sync', () => {
     writeFileSync(path, `${readFileSync(path, 'utf8')}\nLocal note: be extra careful.\n`);
     sync(dir, quiet);
     assert.match(readFileSync(path, 'utf8'), /Local note: be extra careful\./);
+    assert.deepEqual(check(dir), []);
+  });
+
+  test('writes one wrapper: .claude/skills links to the .agents/skills copy', () => {
+    const dir = consumerWith(baseManifest);
+    sync(dir, quiet);
+    const link = join(dir, '.claude/skills/round');
+    assert.equal(lstatSync(link).isSymbolicLink(), true);
+    assert.equal(readlinkSync(link), '../../.agents/skills/round');
+    assert.equal(lstatSync(join(dir, '.agents/skills/round')).isDirectory(), true);
+    assert.deepEqual(resolvedOf(dir).wrappers, ['.agents/skills/round/SKILL.md', '.claude/skills/round']);
+    assert.deepEqual(check(dir), []);
+
+    rmSync(link);
+    assert.match(check(dir).join('\n'), /\.claude\/skills\/round: should be a symlink/);
+  });
+
+  test('replaces an old copied wrapper with the link, but never a hand-made skill', () => {
+    const dir = consumerWith(baseManifest);
+    mkdirSync(join(dir, '.claude/skills/round'), { recursive: true });
+    writeFileSync(join(dir, '.claude/skills/round/SKILL.md'), '---\nname: round\n---\nmine\n');
+    assert.throws(() => sync(dir, quiet), /\.claude\/skills\/round is a skill skill-solidly did not write/);
+
+    writeFileSync(join(dir, '.claude/skills/round/SKILL.md'), `---\nname: round\n---\n${BEGIN}\nold\n${END}\n`);
+    sync(dir, quiet);
+    assert.equal(lstatSync(join(dir, '.claude/skills/round')).isSymbolicLink(), true);
+    assert.deepEqual(check(dir), []);
+  });
+
+  test('with only the claude target, wrappers are real files', () => {
+    const dir = consumerWith(['targets: [claude]', ...baseManifest.filter((l) => !l.startsWith('targets:'))]);
+    sync(dir, quiet);
+    assert.equal(lstatSync(join(dir, '.claude/skills/round')).isDirectory(), true);
+    assert.equal(existsSync(join(dir, '.agents/skills/round')), false);
     assert.deepEqual(check(dir), []);
   });
 
