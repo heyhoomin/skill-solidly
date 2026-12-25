@@ -94,6 +94,7 @@ peers:                                # things the consumer must provide; checke
   - { kind: agents-md-section, section: Code Review Rules }
 ```
 
+- **Skill folders:** an export or part maps a name to a folder holding a `SKILL.md`; `.` means the package's own folder, so a one-skill package can simply be the skill folder with a manifest beside its `SKILL.md`.
 - **Param types:** `string`, `int`, `bool`, `enum[a, b]`, `skill`, `file`, and `list<…>` of any of them. Interface types such as `skill<reviewer@^1>` are accepted and not checked yet. `default: null` makes a param optional.
 - **References:**
 

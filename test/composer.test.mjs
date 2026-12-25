@@ -347,6 +347,22 @@ describe('monorepos and the agent surface', () => {
     assert.equal(r.packages.beta, undefined); // the replaced default's package is not wanted
   });
 
+  test('a one-skill package can be its own skill folder (export ".")', () => {
+    gh.commit('pk/flat', {
+      'skills/solo/skill-solidly.yml': 'name: solo\nexports:\n  solo: .\n',
+      'skills/solo/SKILL.md': skill('solo'),
+      'skills/duo/skill-solidly.yml': 'name: duo\nexports:\n  duo-a: a\nparams:\n  partner: { type: skill, default: "../solo" }\n',
+      'skills/duo/a/SKILL.md': skill('duo-a'),
+    });
+    const dir = gh.consumer({ 'skill-solidly.yml': 'dependencies:\n  duo: pk/flat/skills/duo#main\nenable:\n  - duo:duo-a\n' });
+    sync(dir, quiet);
+    const r = resolvedOf(dir);
+    assert.deepEqual(r.bindings.duo.partner, { skill: 'skill-solidly/packages/flat/skills/solo' });
+    assert.equal(r.packages.solo.path, 'skill-solidly/packages/flat/skills/solo');
+    assert.match(read(dir, '.claude/skills/duo-a/SKILL.md'), /Read skill-solidly\/packages\/flat\/skills\/duo\/a\/SKILL\.md/);
+    assert.deepEqual(check(dir), []);
+  });
+
   test('a relative reference may not leave its repo', () => {
     gh.commit('pk/escape', {
       'skill-solidly.yml': 'name: escape\nexports:\n  e: skills/e\nparams:\n  out: { type: skill, default: "../../elsewhere" }\n',

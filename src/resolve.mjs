@@ -54,6 +54,9 @@ export function effectiveParams(manifest, args, settings = {}) {
 
 const pkgKey = (repo, subdir) => `${repo}//${subdir}`;
 
+/** A skill directory inside a package; `.` is the package's own directory. */
+export const under = (base, dir) => (!dir || dir === '.' ? base : `${base}/${dir.replace(/^\.\//, '')}`);
+
 /** Join a path inside a repo and refuse to leave it. */
 function inRepo(base, rel, what) {
   const p = posix.normalize(posix.join(base, rel));
@@ -254,7 +257,7 @@ function finish(root, consumer, checkouts, packages, repoWants, pkgWants, aliasT
   const namedSkill = (alias, skill) => {
     const pkg = pkgOfAlias(alias);
     const s = pkg && skillsOf(pkg.manifest)[skill];
-    return s ? { pkg, ...s, path: `${pkg.path}/${s.dir}` } : null;
+    return s ? { pkg, ...s, path: under(pkg.path, s.dir) } : null;
   };
 
   const pathOf = (ref, owner, source, what) => {
@@ -273,7 +276,7 @@ function finish(root, consumer, checkouts, packages, repoWants, pkgWants, aliasT
     const rootPkg = packages.get(pkgKey(r.repo, ''));
     const skills = Object.values(skillsOf(rootPkg.manifest));
     if (skills.length !== 1) throw new Error(`${what}: name a path; ${r.repo} has ${skills.length} skills, so "its only skill" is ambiguous`);
-    return `${checkout.dir}/${skills[0].dir}`;
+    return under(checkout.dir, skills[0].dir);
   };
 
   const bindings = {};
