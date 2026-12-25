@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, test } from 'node:test';
-import { check, sync, syncFrozen } from '../src/commands.mjs';
+import { bindings, check, packagePath, sync, syncFrozen } from '../src/commands.mjs';
 import { fakeGithub, sh, skill } from './helpers.mjs';
 
 const quiet = { log: () => {} };
@@ -150,6 +150,20 @@ describe('sync', () => {
     sync(dir, quiet);
     assert.equal(existsSync(join(dir, '.claude/skills/round')), false);
     assert.equal(existsSync(join(dir, '.agents/skills/round')), false);
+  });
+});
+
+describe('reading bindings', () => {
+  beforeEach(setupChain);
+
+  test('bindings and path read resolved.json for scripts', () => {
+    const dir = consumerWith(baseManifest);
+    sync(dir, quiet);
+    assert.equal(packagePath(dir, 'loop'), 'skill-solidly/packages/pk-loop');
+    assert.equal(bindings(dir, 'loop', 'round_cap'), 5);
+    assert.deepEqual(bindings(dir, 'reviewer'), { finder: { skill: 'skill-solidly/packages/up-finder/skills/find' } });
+    assert.throws(() => bindings(dir, 'nope'), /no package named "nope"/);
+    assert.throws(() => bindings(dir, 'loop', 'nope'), /loop has no param "nope"/);
   });
 });
 

@@ -26,6 +26,16 @@ skill-solidly sync --frozen     # fetch exactly the recorded commits, change not
 skill-solidly check             # fail if anything disagrees
 ```
 
+Or in GitHub Actions, with the CLI then on `PATH` for later steps:
+
+```yaml
+- uses: heyhoomin/skill-solidly@<sha>
+  with:
+    check: true                 # default
+```
+
+For scripts and CI steps: `skill-solidly bindings <package> [param]` prints a package's bindings as JSON (a skill or file binding prints as its path), and `skill-solidly path <package>` prints where it's installed. Packages don't need the CLI at run time, though: [`docs/resolved-json.md`](docs/resolved-json.md) documents the file they can read directly.
+
 Add `skill-solidly/` to your linters' and formatters' ignore lists.
 
 ## Consumer manifest

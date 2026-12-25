@@ -82,6 +82,31 @@ export function syncFrozen(root, { log = console.log } = {}) {
   return paths;
 }
 
+/**
+ * A package's bindings (or one param's), from resolved.json. Read-only and
+ * offline, for scripts and CI steps that would rather not parse the file.
+ */
+export function bindings(root, pkg, param) {
+  const resolved = readResolved(root);
+  if (!resolved) throw new Error(`no ${RESOLVED}; run "skill-solidly sync"`);
+  if (!Object.hasOwn(resolved.bindings ?? {}, pkg)) {
+    throw new Error(`no package named "${pkg}" (packages: ${Object.keys(resolved.packages ?? {}).join(', ') || 'none'})`);
+  }
+  const b = resolved.bindings[pkg];
+  if (param === undefined) return b;
+  if (!Object.hasOwn(b, param)) throw new Error(`${pkg} has no param "${param}"`);
+  return b[param];
+}
+
+/** Where a package is installed, relative to the repo root. */
+export function packagePath(root, pkg) {
+  const resolved = readResolved(root);
+  if (!resolved) throw new Error(`no ${RESOLVED}; run "skill-solidly sync"`);
+  const p = resolved.packages?.[pkg];
+  if (!p) throw new Error(`no package named "${pkg}" (packages: ${Object.keys(resolved.packages ?? {}).join(', ') || 'none'})`);
+  return p.path;
+}
+
 /** Every inconsistency between the manifests, gitlinks, resolved.json and wrappers. */
 export function check(root) {
   const problems = [];

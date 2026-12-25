@@ -1,0 +1,35 @@
+name: skill-solidly
+description: Fetch a repo's skill-solidly packages at their recorded commits, optionally check them, and put the skill-solidly CLI on PATH.
+inputs:
+  check:
+    description: Run `skill-solidly check` after fetching (true or false)
+    required: false
+    default: "true"
+  working-directory:
+    description: The consumer repo's root
+    required: false
+    default: "."
+outputs:
+  resolved:
+    description: Path of resolved.json, relative to working-directory
+    value: skill-solidly/resolved.json
+runs:
+  using: composite
+  steps:
+    - name: Install the skill-solidly CLI
+      shell: bash
+      run: |
+        npm install --omit=dev --no-audit --no-fund --silent --prefix "$GITHUB_ACTION_PATH"
+        mkdir -p "$RUNNER_TEMP/skill-solidly-bin"
+        printf '#!/usr/bin/env bash\nexec node "%s/bin/skill-solidly.mjs" "$@"\n' "$GITHUB_ACTION_PATH" > "$RUNNER_TEMP/skill-solidly-bin/skill-solidly"
+        chmod +x "$RUNNER_TEMP/skill-solidly-bin/skill-solidly"
+        echo "$RUNNER_TEMP/skill-solidly-bin" >> "$GITHUB_PATH"
+    - name: Fetch packages (sync --frozen)
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: node "$GITHUB_ACTION_PATH/bin/skill-solidly.mjs" sync --frozen
+    - name: Check
+      if: inputs.check == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: node "$GITHUB_ACTION_PATH/bin/skill-solidly.mjs" check
