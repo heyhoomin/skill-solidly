@@ -1,14 +1,24 @@
 // Resolution: walk the dependency graph from the consumer's manifest, pick one
-// commit per repo, and check every package out as a flat sibling submodule.
+// commit per repo, check each repo out once as a flat sibling submodule, and
+// find the packages inside them.
 //
-// Edges come from two places in a package manifest:
-//   - `dependencies`: always fetched;
-//   - skill/file params: the consumer's argument if it passed one, else the
-//     param's default reference. A default the consumer replaced is never fetched.
+// A repo can hold several packages (one per directory with a skill-solidly.yml,
+// like a skills monorepo); they share its checkout and its commit. Edges come
+// from a package manifest's `dependencies` (always followed) and its skill/file
+// params (the consumer's argument or shared setting if given, else the
+// default). A default the consumer replaced is never fetched.
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { ensureSubmodule, isAncestor, isSha, resolveRemoteRef } from './git.mjs';
-import { loadConsumer, loadPackageManifest, PACKAGES_DIR, parseRef, preferredDirName } from './manifest.mjs';
+import {
+  loadConsumer,
+  loadPackageManifest,
+  MANIFEST,
+  PACKAGES_DIR,
+  parseRef,
+  preferredDirName,
+  skillsOf,
+} from './manifest.mjs';
 
 const MAX_PASSES = 20;
 
@@ -42,19 +52,25 @@ export function effectiveParams(manifest, args, settings = {}) {
   return out;
 }
 
-function argsFor(consumer, alias, name) {
-  return consumer.args[alias] ?? consumer.args[name];
+const pkgKey = (repo, subdir) => `${repo}//${subdir}`;
+
+/** Join a path inside a repo and refuse to leave it. */
+function inRepo(base, rel, what) {
+  const p = posix.normalize(posix.join(base, rel));
+  if (p === '..' || p.startsWith('../') || posix.isAbsolute(p)) throw new Error(`${what}: ${rel} leaves its repo`);
+  return p === '.' ? '' : p;
 }
 
 /**
- * Resolve the graph. With `fetch: false` nothing is checked out and every
- * package must already be present (used by `check`).
+ * Resolve the graph. With `fetch: false` nothing is checked out: every repo
+ * must already be present, at the commits recorded by the last sync (`check`).
  */
 export function resolveGraph(root, { fetch = true, previous = null, log = () => {} } = {}) {
   const consumer = loadConsumer(root);
-  const aliasByRepo = {};
   const dirs = new Map(Object.entries(previous?.dirs ?? {}));
-  const selected = new Map(); // repo -> { repo, sha, dir, manifest, source }
+  const checkouts = new Map(); // repo -> { repo, sha, dir }
+  const packages = new Map(); // key -> { key, repo, subdir, path, manifest, source }
+  const aliasToKey = {};
 
   const dirFor = (repo) => {
     if (dirs.has(repo)) return dirs.get(repo);
@@ -66,9 +82,7 @@ export function resolveGraph(root, { fetch = true, previous = null, log = () => 
     return dir;
   };
 
-  // Offline (check), branch and tag names can't be resolved: the commits
-  // recorded by the last sync stand in for them.
-  const recorded = new Map(Object.values(previous?.packages ?? {}).map((p) => [p.repo, p.sha]));
+  const recorded = new Map(Object.entries(previous?.checkouts ?? {}).map(([repo, c]) => [repo, c.sha]));
   const shaCache = new Map();
   const shaOf = (repo, ref) => {
     const key = `${repo}#${ref}`;
@@ -78,59 +92,86 @@ export function resolveGraph(root, { fetch = true, previous = null, log = () => 
     return shaCache.get(key);
   };
 
-  for (const [alias, ref] of Object.entries(consumer.dependencies)) {
-    const r = parseRef(ref);
-    if (r.local) throw new Error(`dependency ${alias}: a dependency must be a repo reference, not ${ref}`);
-    aliasByRepo[r.repo] = alias;
-  }
+  /** The package that owns `path` inside a checked-out repo: nearest directory with a manifest. */
+  const owningSubdir = (repo, path, exact) => {
+    const dir = join(root, dirFor(repo));
+    if (exact) return path;
+    let p = path;
+    while (p) {
+      if (existsSync(join(dir, p, MANIFEST))) return p;
+      p = posix.dirname(p) === '.' ? '' : posix.dirname(p);
+    }
+    return '';
+  };
 
-  let reqs = new Map();
+  let repoWants = new Map();
+  let pkgWants = [];
   for (let pass = 0; pass < MAX_PASSES; pass++) {
-    // Recompute every requirement from scratch from what is selected now.
-    reqs = new Map();
-    const want = (repo, ref, requester) => {
-      if (!reqs.has(repo)) reqs.set(repo, []);
-      reqs.get(repo).push({ sha: shaOf(repo, ref), ref, requester });
+    repoWants = new Map();
+    pkgWants = [];
+    const wantRepo = (repo, ref, requester) => {
+      if (!repoWants.has(repo)) repoWants.set(repo, []);
+      repoWants.get(repo).push({ sha: shaOf(repo, ref), ref, requester });
     };
+    // A package is wanted either exactly (a dependency) or as the owner of a path (a skill or file).
+    const wantPkg = (repo, path, exact, requester) => pkgWants.push({ repo, path, exact, requester });
+
     for (const [alias, ref] of Object.entries(consumer.dependencies)) {
       const r = parseRef(ref);
-      want(r.repo, r.ref, `(consumer) ${alias}`);
+      if (!r.repo) throw new Error(`dependency ${alias}: must be owner/repo[/dir]#ref, not ${ref}`);
+      wantRepo(r.repo, r.ref, `(consumer) ${alias}`);
+      wantPkg(r.repo, r.path, true, `(consumer) ${alias}`);
     }
     for (const [key, entries] of Object.entries(consumer.context)) {
       for (const e of entries) {
         const r = parseRef(e.file);
-        if (r.repo) want(r.repo, r.ref, `(consumer) context for ${key}`);
+        if (r.repo) wantRepo(r.repo, r.ref, `(consumer) context for ${key}`);
       }
     }
-    for (const pkg of selected.values()) {
-      if (!reqs.has(pkg.repo)) continue; // no longer required; dropped below
+    for (const pkg of packages.values()) {
+      const name = pkg.manifest.name;
       for (const [alias, ref] of Object.entries(pkg.manifest.dependencies)) {
         const r = parseRef(ref);
-        if (r.local) throw new Error(`${pkg.manifest.name}: dependency ${alias} must be a repo reference`);
-        want(r.repo, r.ref, `${pkg.manifest.name} (dependency ${alias})`);
+        if (r.repo) {
+          wantRepo(r.repo, r.ref, `${name} (dependency ${alias})`);
+          wantPkg(r.repo, r.path, true, `${name} (dependency ${alias})`);
+        } else if (r.local) {
+          wantRepo(pkg.repo, checkouts.get(pkg.repo).sha, `${name} (dependency ${alias})`);
+          wantPkg(pkg.repo, inRepo(pkg.subdir, r.local, `${name} dependency ${alias}`), true, `${name} (dependency ${alias})`);
+        } else throw new Error(`${name}: dependency ${alias} must be a repo or relative reference`);
       }
-      const params = effectiveParams(pkg.manifest, argsFor(consumer, aliasByRepo[pkg.repo], pkg.manifest.name), consumer.settings);
-      for (const [name, p] of Object.entries(params)) {
+      const params = effectiveParams(pkg.manifest, argsFor(consumer, pkg, aliasToKey), consumer.settings);
+      for (const [param, p] of Object.entries(params)) {
         if (!isRefType(p.type) || p.value === undefined || p.value === null) continue;
+        const who = `${name}.${param} (${p.source})`;
         for (const v of asList(p.type, p.value)) {
           const r = parseRef(v);
-          if (r.repo) want(r.repo, r.ref, `${pkg.manifest.name}.${name} (${p.source})`);
+          if (r.repo) {
+            wantRepo(r.repo, r.ref, who);
+            wantPkg(r.repo, r.path, false, who);
+          } else if (r.local && p.source === 'default') {
+            // A package's own relative reference: same repo, same commit.
+            wantRepo(pkg.repo, checkouts.get(pkg.repo).sha, who);
+            wantPkg(pkg.repo, inRepo(pkg.subdir, r.local, who), false, who);
+          }
+          // Consumer-local paths and alias:skill references need nothing fetched.
         }
       }
     }
 
+    // Pick each repo's commit and check it out.
     let changed = false;
-    for (const repo of [...selected.keys()]) {
-      if (!reqs.has(repo)) {
-        selected.delete(repo);
+    for (const repo of [...checkouts.keys()]) {
+      if (!repoWants.has(repo)) {
+        checkouts.delete(repo);
         changed = true;
       }
     }
-    for (const [repo, list] of reqs) {
+    for (const [repo, list] of repoWants) {
       const sha = fetch || !recorded.has(repo)
-        ? choose(root, repo, list, consumer, dirFor(repo), shaOf, fetch)
+        ? choose(root, repo, list, consumer, dirFor(repo), fetch)
         : recorded.get(repo);
-      const cur = selected.get(repo);
+      const cur = checkouts.get(repo);
       if (cur && cur.sha === sha) continue;
       const dir = dirFor(repo);
       if (fetch) {
@@ -139,19 +180,51 @@ export function resolveGraph(root, { fetch = true, previous = null, log = () => 
       } else if (!existsSync(join(root, dir))) {
         throw new Error(`${repo} is not checked out at ${dir}; run "skill-solidly sync --frozen"`);
       }
-      const { manifest, source } = loadPackageManifest(join(root, dir), repo, consumer.extensions);
-      selected.set(repo, { repo, sha, dir, manifest, source });
+      checkouts.set(repo, { repo, sha, dir });
       changed = true;
     }
-    if (!changed) {
-      return finish(root, consumer, selected, reqs, aliasByRepo, dirs);
+
+    // Find the wanted packages inside the checkouts.
+    const next = new Map();
+    for (const w of pkgWants) {
+      if (!checkouts.has(w.repo)) continue;
+      const subdir = owningSubdir(w.repo, w.path, w.exact);
+      const key = pkgKey(w.repo, subdir);
+      w.key = key;
+      if (next.has(key)) continue;
+      const prev = packages.get(key);
+      const checkout = checkouts.get(w.repo);
+      if (prev && prev.sha === checkout.sha) {
+        next.set(key, prev);
+        continue;
+      }
+      const path = subdir ? `${checkout.dir}/${subdir}` : checkout.dir;
+      if (w.exact && subdir && !existsSync(join(root, path, MANIFEST))) {
+        throw new Error(`${w.requester}: ${w.repo}/${subdir} has no ${MANIFEST}`);
+      }
+      const { manifest, source } = loadPackageManifest(join(root, path), w.repo, subdir, consumer.extensions);
+      next.set(key, { key, repo: w.repo, subdir, path, sha: checkout.sha, manifest, source });
     }
+    if ([...next.keys()].sort().join() !== [...packages.keys()].sort().join()) changed = true;
+    packages.clear();
+    for (const [k, v] of next) packages.set(k, v);
+    for (const [alias, ref] of Object.entries(consumer.dependencies)) {
+      const r = parseRef(ref);
+      aliasToKey[alias] = pkgKey(r.repo, r.path);
+    }
+
+    if (!changed) return finish(root, consumer, checkouts, packages, repoWants, pkgWants, aliasToKey, dirs);
   }
   throw new Error(`resolution did not settle after ${MAX_PASSES} passes`);
 }
 
-function choose(root, repo, list, consumer, dir, shaOf, fetch) {
-  if (consumer.pins[repo]) return shaOf(repo, consumer.pins[repo]);
+function argsFor(consumer, pkg, aliasToKey) {
+  const alias = Object.keys(aliasToKey).find((a) => aliasToKey[a] === pkg.key);
+  return (alias && consumer.args[alias]) ?? consumer.args[pkg.manifest.name];
+}
+
+function choose(root, repo, list, consumer, dir, fetch) {
+  if (consumer.pins[repo]) return isSha(consumer.pins[repo]) ? consumer.pins[repo] : resolveRemoteRef(repo, consumer.pins[repo]);
   const shas = [...new Set(list.map((r) => r.sha))];
   if (shas.length === 1) return shas[0];
   if (fetch) {
@@ -163,116 +236,149 @@ function choose(root, repo, list, consumer, dir, shaOf, fetch) {
     }
   }
   const who = list.map((r) => `  ${r.requester} wants ${r.ref} (${r.sha.slice(0, 12)})`).join('\n');
-  throw new Error(
-    `${repo} is wanted at diverged commits:\n${who}\nPin one in skill-solidly.yml:\npins:\n  ${repo}: <sha>`,
-  );
+  throw new Error(`${repo} is wanted at diverged commits:\n${who}\nPin one in skill-solidly.yml:\npins:\n  ${repo}: <sha>`);
 }
 
-function finish(root, consumer, selected, reqs, aliasByRepo, dirs) {
+function finish(root, consumer, checkouts, packages, repoWants, pkgWants, aliasToKey, dirs) {
+  const errors = [];
   const byName = new Map();
-  for (const pkg of selected.values()) {
+  for (const pkg of packages.values()) {
     if (byName.has(pkg.manifest.name)) {
-      throw new Error(`two packages are named "${pkg.manifest.name}": ${byName.get(pkg.manifest.name).repo} and ${pkg.repo}`);
+      throw new Error(`two packages are named "${pkg.manifest.name}": ${byName.get(pkg.manifest.name).key} and ${pkg.key}`);
     }
     byName.set(pkg.manifest.name, pkg);
   }
-  const pathOf = (ref, type) => {
+  const pkgOfAlias = (alias) => (aliasToKey[alias] ? packages.get(aliasToKey[alias]) : byName.get(alias));
+
+  /** A skill of a package by `alias:skill`, or null. */
+  const namedSkill = (alias, skill) => {
+    const pkg = pkgOfAlias(alias);
+    const s = pkg && skillsOf(pkg.manifest)[skill];
+    return s ? { pkg, ...s, path: `${pkg.path}/${s.dir}` } : null;
+  };
+
+  const pathOf = (ref, owner, source, what) => {
     const r = parseRef(ref);
-    if (r.local) return r.local.replace(/^\.\//, '');
-    const pkg = selected.get(r.repo);
-    if (r.path) return `${pkg.dir}/${r.path}`;
-    const exports = Object.values(pkg.manifest.exports);
-    if (exports.length !== 1) {
-      throw new Error(`${ref}: name a path; ${r.repo} has ${exports.length} exports, so "its only export" is ambiguous (${type})`);
+    if (r.alias) {
+      const s = namedSkill(r.alias, r.skill);
+      if (!s) throw new Error(`${what}: no skill "${r.skill}" in a package named "${r.alias}"`);
+      return s.path;
     }
-    return `${pkg.dir}/${exports[0]}`;
+    if (r.local) {
+      if (source === 'default') return `${checkouts.get(owner.repo).dir}/${inRepo(owner.subdir, r.local, what)}`.replace(/\/$/, '');
+      return r.local.replace(/^\.\//, '');
+    }
+    const checkout = checkouts.get(r.repo);
+    if (r.path) return `${checkout.dir}/${r.path}`;
+    const rootPkg = packages.get(pkgKey(r.repo, ''));
+    const skills = Object.values(skillsOf(rootPkg.manifest));
+    if (skills.length !== 1) throw new Error(`${what}: name a path; ${r.repo} has ${skills.length} skills, so "its only skill" is ambiguous`);
+    return `${checkout.dir}/${skills[0].dir}`;
   };
 
   const bindings = {};
   const sources = {};
-  const errors = [];
-  for (const pkg of selected.values()) {
-    const params = effectiveParams(pkg.manifest, argsFor(consumer, aliasByRepo[pkg.repo], pkg.manifest.name), consumer.settings);
+  for (const pkg of packages.values()) {
+    const name = pkg.manifest.name;
+    const params = effectiveParams(pkg.manifest, argsFor(consumer, pkg, aliasToKey), consumer.settings);
+    sources[name] = Object.fromEntries(Object.entries(params).map(([n, p]) => [n, p.source]));
     const out = {};
-    sources[pkg.manifest.name] = Object.fromEntries(Object.entries(params).map(([n, p]) => [n, p.source]));
-    for (const [name, p] of Object.entries(params)) {
+    for (const [param, p] of Object.entries(params)) {
       if (p.value === undefined) {
-        errors.push(`${pkg.manifest.name}.${name} has no default and no argument`);
+        errors.push(`${name}.${param} has no default and no argument`);
         continue;
       }
       if (p.value === null) {
-        // An optional param left unset (`default: null`): the skill falls back
-        // to its own behaviour.
-        out[name] = null;
+        out[param] = null; // optional and unset: the skill uses its own default behaviour
         continue;
       }
       const problem = checkValue(p.type, p.value);
       if (problem) {
-        const hint = p.source === 'shared setting'
-          ? ` (from the shared setting "${name}"; give ${pkg.manifest.name} its own value under args)`
-          : '';
-        errors.push(`${pkg.manifest.name}.${name}: ${problem}${hint}`);
+        const hint = p.source === 'shared setting' ? ` (from the shared setting "${param}"; give ${name} its own value under args)` : '';
+        errors.push(`${name}.${param}: ${problem}${hint}`);
         continue;
       }
       if (isRefType(p.type)) {
         const kind = p.type.includes('file') ? 'file' : 'skill';
-        const items = asList(p.type, p.value).map((v) => ({ [kind]: pathOf(v, p.type) }));
-        out[name] = p.type.startsWith('list<') ? items : items[0];
+        try {
+          const items = asList(p.type, p.value).map((v) => ({ [kind]: pathOf(v, pkg, p.source, `${name}.${param}`) }));
+          out[param] = p.type.startsWith('list<') ? items : items[0];
+        } catch (err) {
+          errors.push(err.message);
+        }
       } else {
-        out[name] = p.value;
+        out[param] = p.value;
       }
     }
-    bindings[pkg.manifest.name] = out;
+    bindings[name] = out;
   }
-  for (const entry of consumer.enable) {
-    const [alias, exp] = String(entry).split(':');
-    const repo = Object.keys(aliasByRepo).find((r) => aliasByRepo[r] === alias);
-    const pkg = repo ? selected.get(repo) : byName.get(alias);
-    if (!pkg) errors.push(`enable ${entry}: no dependency named "${alias}"`);
-    else if (!pkg.manifest.exports[exp]) errors.push(`enable ${entry}: ${pkg.manifest.name} has no export "${exp}"`);
+
+  // The agent's surface: only what the consumer enabled, parts only on opt-in.
+  const surface = [];
+  const names = new Set();
+  for (const e of consumer.enable) {
+    const s = namedSkill(e.alias, e.skill);
+    if (!pkgOfAlias(e.alias)) errors.push(`enable ${e.key}: no dependency named "${e.alias}"`);
+    else if (!s) errors.push(`enable ${e.key}: ${pkgOfAlias(e.alias).manifest.name} has no skill "${e.skill}"`);
+    else if (s.role === 'part' && !e.allowPart) {
+      errors.push(`enable ${e.key}: "${e.skill}" is a building block (a part), not an entry point; add allow_part: true to put it on the agent's menu anyway`);
+    } else if (names.has(e.as)) errors.push(`enable ${e.key}: another enabled skill is already named "${e.as}"; give one of them "as"`);
+    else {
+      names.add(e.as);
+      surface.push({ ...e, package: s.pkg.manifest.name, packagePath: s.pkg.path, skillDir: s.path, role: s.role });
+    }
   }
-  // A shared setting no package declares is almost always a typo.
-  const declared = new Set([...selected.values()].flatMap((pkg) => Object.keys(pkg.manifest.params)));
+
+  const declared = new Set([...packages.values()].flatMap((pkg) => Object.keys(pkg.manifest.params)));
   for (const name of Object.keys(consumer.settings)) {
     if (!declared.has(name)) errors.push(`setting "${name}": no package has a param by that name`);
   }
 
-  // Context: extra reading a consumer attaches to a skill, keyed by the
-  // skill's directory so any skill (an export or a bound one) can find it.
+  // Context: extra reading for a skill, keyed by the skill's directory.
   const context = {};
   for (const [key, entries] of Object.entries(consumer.context)) {
-    const skillDir = skillDirFor(key, selected, byName, aliasByRepo, errors);
-    if (!skillDir) continue;
-    context[skillDir] = entries.map((e) => {
+    const [alias, skill] = String(key).split(':');
+    const s = namedSkill(alias, skill);
+    if (!s) {
+      errors.push(`context ${key}: no skill "${skill}" in a package named "${alias}"`);
+      continue;
+    }
+    context[s.path] = entries.map((e) => {
       const r = parseRef(e.file);
-      const file = r.local ? r.local.replace(/^\.\//, '') : `${selected.get(r.repo).dir}/${r.path ?? ''}`.replace(/\/$/, '');
+      const file = r.local ? r.local.replace(/^\.\//, '') : `${checkouts.get(r.repo).dir}/${r.path}`.replace(/\/$/, '');
       return { file, when: e.when };
     });
   }
   if (errors.length) throw new Error(errors.join('\n'));
 
-  const packages = {};
-  for (const pkg of selected.values()) {
-    packages[pkg.manifest.name] = {
+  const out = {};
+  for (const pkg of packages.values()) {
+    out[pkg.manifest.name] = {
       repo: pkg.repo,
+      ...(pkg.subdir ? { subdir: pkg.subdir } : {}),
       sha: pkg.sha,
-      path: pkg.dir,
+      path: pkg.path,
       manifest: pkg.source,
-      requestedBy: reqs.get(pkg.repo).map((r) => r.requester),
+      requestedBy: [...new Set(pkgWants.filter((w) => w.key === pkg.key).map((w) => w.requester))],
     };
+  }
+  const checkoutsOut = {};
+  for (const c of checkouts.values()) {
+    checkoutsOut[c.repo] = { sha: c.sha, path: c.dir, requestedBy: [...new Set(repoWants.get(c.repo).map((w) => w.requester))] };
   }
   return {
     consumer,
-    selected,
+    packages,
     byName,
-    aliasByRepo,
+    surface,
     resolved: {
       version: 1,
-      packages,
+      checkouts: checkoutsOut,
+      packages: out,
       bindings,
       sources,
       context,
-      dirs: Object.fromEntries([...dirs].filter(([repo]) => selected.has(repo))),
+      dirs: Object.fromEntries([...dirs].filter(([repo]) => checkouts.has(repo))),
     },
   };
 }
@@ -292,16 +398,4 @@ function checkValue(type, value) {
     if ((inner === 'skill' || inner === 'file') && typeof v !== 'string') return `expected a reference, got ${JSON.stringify(v)}`;
   }
   return null;
-}
-
-/** `alias:export` or `package:export` to that export's skill directory. */
-export function skillDirFor(key, selected, byName, aliasByRepo, errors) {
-  const [alias, exp] = String(key).split(':');
-  const repo = Object.keys(aliasByRepo).find((r) => aliasByRepo[r] === alias);
-  const pkg = repo ? selected.get(repo) : byName.get(alias);
-  if (!pkg || !exp || !pkg.manifest.exports[exp]) {
-    errors.push(`context ${key}: no export "${exp}" in a package named "${alias}"`);
-    return null;
-  }
-  return `${pkg.dir}/${pkg.manifest.exports[exp]}`;
 }

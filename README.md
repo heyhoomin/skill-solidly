@@ -2,10 +2,10 @@
 
 A package manager for agent skills that uses git itself as the package format.
 
-- **Pinned by gitlink.** Every package is a git submodule pinned to an exact commit.
-- **Flat.** Dependencies of dependencies are checked out side by side under `third_party/agent-skills/`.
-- **Referenced, not registered.** Packages live outside the agents' skill folders. Only the exports you enable get a small generated wrapper on the agent's menu.
-- **Extended, never forked.** Skills declare parameters, like functions. A parameter's default is a *reference* to another package's skill, and you override it by passing your own skill, or a wrapper of the default.
+- **Pinned by gitlink.** Every repo a project uses is one git submodule, pinned to an exact commit.
+- **Flat.** Dependencies of dependencies are checked out side by side under `skill-solidly/packages/`.
+- **You decide the agent's surface.** Packages live outside the agents' skill folders. Only the skills you enable get a small generated wrapper on the agent's menu, under the name, description and invocation mode you choose. Building blocks stay building blocks.
+- **Extended, never forked.** Skills declare parameters, like functions. A parameter's default is a *reference* to another skill, and you override it by passing your own, or a wrapper of the default.
 - **No package code runs.** `sync` only fetches, checks out and writes files.
 
 Status: proof of concept.
@@ -15,7 +15,7 @@ Status: proof of concept.
 ```sh
 skill-solidly init              # writes skill-solidly.yml
 # edit it, then:
-skill-solidly sync              # resolve, fetch, write wrappers and .skill-solidly/resolved.json
+skill-solidly sync              # resolve, fetch, write wrappers and skill-solidly/resolved.json
 git add -A && git commit
 ```
 
@@ -26,22 +26,28 @@ skill-solidly sync --frozen     # fetch exactly the recorded commits, change not
 skill-solidly check             # fail if anything disagrees
 ```
 
+Add `skill-solidly/` to your linters' and formatters' ignore lists.
+
 ## Consumer manifest
 
 `skill-solidly.yml` at your repo root:
 
 ```yaml
 targets: [claude, codex]              # agents to write wrappers for
-dependencies:                         # alias: owner/repo#ref (branch, tag or commit)
-  review-loop: heyhoomin/review-loop#main
-enable:                               # alias:export, the skills put on the menu
-  - review-loop:review-round
+dependencies:                         # alias: owner/repo[/package-dir]#ref (branch, tag or commit)
+  file-pr: heyhoomin/skills/file-pr#main
+  review-loop: heyhoomin/skills/review-loop#main
+enable:                               # the agent's surface: alias:skill, or an object
+  - file-pr:file-pr
+  - { skill: review-loop:review-round, description: "Handle a review round that came back." }
+  - { skill: review-loop:start-review, invocation: explicit }   # only when called by name
 settings:                             # shared values: every package with a param of this name gets it
   issue_tracker: github
-args:                                 # arguments to one package's params (win over settings)
+args:                                 # one package's own values (win over settings)
+  file-pr:
+    after_open: review-loop:start-review         # alias:skill names another dependency's skill
   review-loop:
     round_cap: 3
-    claude_reviewer: ./skills/my-reviewer      # a local skill replaces the default
 pins:                                 # settle a version conflict (optional)
   mattpocock/skills: 6634aff3416b6cd9cc6ac825ab68349096ff35eb
 extensions: {}                        # manifests for repos that ship none (optional)
@@ -49,76 +55,96 @@ context:                              # extra reading for a skill, loaded only w
   review-loop:review-round:
     - file: ./docs/agents/review-lessons.md          # a file in this repo...
       when: a reviewer fails twice in a row
-    - file: "acme/agent-notes/review/rounds.md#main" # ...or in a (private) package
+    - file: "acme/agent-notes/review/rounds.md#main" # ...or in a (private) repo
       when: a round will not converge
 ```
 
-**Where a param's value comes from**, in order: the package's entry under `args`, then a shared `settings` entry of the same name, then the package's default. `resolved.json` records which one won for every param (`sources`). A setting no package declares is an error, since it is almost always a typo, and a setting whose type doesn't fit one package's param fails with a hint to give that package its own value under `args`.
+**Enabled skills** shape what the agent sees:
 
-**Context** keeps repo-specific knowledge (incident lessons, house rules, examples) in your repo or a private package instead of in the shared skill. The wrapper lists each file with its condition, so the agent reads it only when that condition applies, and `resolved.json` lists it under the skill's directory for skills run without a wrapper.
+| Field | Meaning |
+|---|---|
+| `skill` | `alias:skill` |
+| `as` | its name on the menu (default: the skill's name) |
+| `description` | what the model reads to decide when to use it (default: the skill's own) |
+| `invocation` | `auto` (default), or `explicit`: only when called by name. Claude Code gets `disable-model-invocation: true`; agents with no such switch don't get the skill at all |
+| `allow_part` | required to put a building block (a package's `parts`) on the menu |
+
+**Where a param's value comes from**, in order: the package's entry under `args`, then a shared `settings` entry of the same name, then the package's default. `resolved.json` records which one won (`sources`). A setting no package declares is an error (likely a typo).
+
+**Context** keeps repo-specific knowledge (incident lessons, house rules) in your repo or a private repo instead of in the shared skill. The wrapper lists each file with its condition, so the agent reads it only when that applies; `resolved.json` lists it under the skill's directory for skills run without a wrapper.
 
 ## Package manifest
 
-`skill-solidly.yml` at a package's root:
+`skill-solidly.yml` at a package's root. A repo can hold several packages, one per directory with a manifest, like a skills monorepo; they share one checkout and one commit.
 
 ```yaml
 name: review-loop
 description: One line
-exports:                              # skills a consumer may enable: name -> directory with a SKILL.md
+exports:                              # entry points: skills meant for an agent's menu
   review-round: skills/review-round
+parts:                                # building blocks: used by other skills, enabled only on opt-in
+  review-address-or-punt: skills/review-address-or-punt
 params:                               # the package's signature
   round_cap: { type: int, default: 5 }
   issue_tracker: { type: "enum[none, github, linear]", default: none }
-  claude_reviewer: { type: skill, default: "heyhoomin/reviewer-claude#main" }
-dependencies: {}                      # packages always needed: alias -> owner/repo#ref
+  claude_reviewer: { type: skill, default: "../reviewer-claude/skills/reviewer" }   # same repo, same commit
+  extra_patterns: { type: file, default: null }                                     # optional: unset by default
+dependencies: {}                      # packages always needed: alias -> reference
 peers:                                # things the consumer must provide; checked, never fetched
   - { kind: agents-md-section, section: Code Review Rules }
-tools: {}                             # reserved
-capabilities: [github.pr.read]        # reserved
 ```
 
-- **Optional params:** `default: null` means "unset"; the skill falls back to its own behaviour, and the wrapper says so. A param with no `default` key must be given an argument.
-- **Param types:** `string`, `int`, `bool`, `enum[a, b]`, `skill`, `file`, and `list<…>` of any of them. Interface types such as `skill<reviewer@^1>` are accepted and not checked yet.
-- **References:** `owner/repo[/path/to/dir]#ref` or `./path` in the consumer repo. Without a path, a skill reference means the package's only export.
+- **Param types:** `string`, `int`, `bool`, `enum[a, b]`, `skill`, `file`, and `list<…>` of any of them. Interface types such as `skill<reviewer@^1>` are accepted and not checked yet. `default: null` makes a param optional.
+- **References:**
+
+  | Form | In a consumer manifest | In a package manifest |
+  |---|---|---|
+  | `owner/repo[/path]#ref` | a repo, package, skill or file | the same |
+  | `./path`, `../path` | from the repo root | from the package's directory, within its repo (same commit) |
+  | `alias:skill` | a skill of a declared dependency | not allowed |
+
+  Without a path, a skill reference to a repo means its root package's only skill.
 - **Peer kinds:** `agents-md-section` (a heading in AGENTS.md or CLAUDE.md), `file`.
 
 ## How resolution works
 
 1. Start from the consumer's `dependencies`.
-2. For each package, add its `dependencies`, and for each skill or file param, the consumer's argument if it passed one, otherwise the default reference. A replaced default is never fetched.
-3. When two packages want the same repo at different commits: a consumer `pins` entry wins; otherwise, if one commit is an ancestor of the other, the newer one wins; otherwise sync stops and asks for a pin.
-4. Check out each package at `third_party/agent-skills/<repo>`, write `.skill-solidly/resolved.json` (packages, commits, who requested each, and every param's resolved binding), and generate wrappers.
+2. For each package, follow its `dependencies` and, for each skill or file param, the consumer's argument or setting if given, otherwise the default. A replaced default is never fetched.
+3. One commit per repo. When two packages want the same repo at different commits: a `pins` entry wins; otherwise, if one commit is an ancestor of the other, the newer one wins; otherwise sync stops and asks for a pin.
+4. Check out each repo once at `skill-solidly/packages/<name>`, find the packages in it, write `skill-solidly/resolved.json` (checkouts, packages, every param's binding and its source, context), and generate wrappers.
 
 ## Wrappers
 
-For each enabled export and target, sync writes a `SKILL.md` into the agent's skill folder (`.claude/skills/` for Claude Code, `.agents/skills/` for Codex):
+For each enabled skill and target, sync writes a `SKILL.md` into the agent's skill folder (`.claude/skills/` for Claude Code, `.agents/skills/` for Codex):
 
 ```markdown
 ---
 name: review-round
-description: <copied from the package's skill>
+description: <yours, or the package skill's own>
 ---
 <!-- skill-solidly:generated begin -->
-Read third_party/agent-skills/review-loop/skills/review-round/SKILL.md and follow it. This wrapper only binds its parameters.
+Read skill-solidly/packages/skills/review-loop/skills/review-round/SKILL.md and follow it. This wrapper only binds its parameters.
+Package: review-loop, installed at skill-solidly/packages/skills/review-loop (paths the skill gives relative to its package start there).
 
 Bindings (resolved by skill-solidly; the skill refers to these by name):
 - round_cap: 3
-- claude_reviewer: skills/my-reviewer
+- claude_reviewer: skill-solidly/packages/skills/reviewer-claude/skills/reviewer
+A bound skill reads its own bindings from skill-solidly/resolved.json (bindings → its package) when it runs.
 <!-- skill-solidly:generated end -->
 <!-- Notes for this repo go below this line; skill-solidly never changes them. -->
 ```
 
-Everything below the generated block is yours and survives every sync. Scripts read the same bindings from `.skill-solidly/resolved.json`.
+A wrapper lists only its own package's bindings. Deeper ones are read by each bound skill when it actually runs, so the menu stays small however deep the graph goes. Everything below the generated block is yours and survives every sync.
 
 ## Registry
 
-`registry/<owner>/<repo>.yml` describes upstream repos that ship no manifest (exports, dependencies, license). Lookup order: the package's own `skill-solidly.yml`, then the consumer's `extensions`, then the registry. In this proof of concept the registry ships inside the composer.
+`registry/<owner>/<repo>.yml` describes upstream repos that ship no manifest (exports, dependencies, license). Lookup order for a repo's root package: its own `skill-solidly.yml`, then the consumer's `extensions`, then the registry. In this proof of concept the registry ships inside the composer.
 
 ## What `check` verifies
 
-- every package's gitlink matches `resolved.json`, and no submodule under `third_party/agent-skills/` is unexplained;
-- bindings and the package set still follow from the manifests;
-- every bound skill and every export has its `SKILL.md`;
+- every checkout's gitlink matches `resolved.json`, and no submodule under `skill-solidly/packages/` is unexplained;
+- bindings, their sources, context and the package set still follow from the manifests;
+- every bound skill, export and part has its `SKILL.md`, and every context file exists;
 - every peer is satisfied;
 - every wrapper's generated block matches what sync would write.
 

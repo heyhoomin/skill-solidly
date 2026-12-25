@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { git, gitlink, initSubmodules, submodulesUnder } from './git.mjs';
-import { loadConsumer, MANIFEST, PACKAGES_DIR, RESOLVED, STATE_DIR } from './manifest.mjs';
+import { loadConsumer, MANIFEST, PACKAGES_DIR, RESOLVED, skillsOf, STATE_DIR } from './manifest.mjs';
 import { resolveGraph } from './resolve.mjs';
 import { BEGIN, END, plannedWrappers } from './wrappers.mjs';
 
@@ -25,12 +25,16 @@ export function init(root) {
       '# skill-solidly consumer manifest',
       'targets: [claude, codex]   # agents to write wrappers for',
       'dependencies: {}           # alias: owner/repo#ref',
-      'enable: []                 # alias:export',
+      'enable: []                 # alias:skill, or { skill, as, description, invocation: auto|explicit }',
+      'settings: {}               # values every package with a param of that name gets',
       'args: {}                   # alias: { param: value }',
       '',
     ].join('\n'),
   );
-  return `wrote ${MANIFEST}; add dependencies, then run "skill-solidly sync"`;
+  return [
+    `wrote ${MANIFEST}; add dependencies, then run "skill-solidly sync".`,
+    `Packages are checked out under ${PACKAGES_DIR}/: add ${STATE_DIR}/ to your linters' and formatters' ignore lists.`,
+  ].join('\n');
 }
 
 /** Resolve, fetch, write resolved.json and wrappers. */
@@ -54,7 +58,7 @@ export function sync(root, { prune = false, log = console.log } = {}) {
   const resolved = { ...graph.resolved, wrappers: [...files.keys()].sort() };
   writeFile(root, RESOLVED, `${JSON.stringify(resolved, null, 2)}\n`);
 
-  const wanted = new Set(Object.values(resolved.packages).map((p) => p.path));
+  const wanted = new Set(Object.values(resolved.checkouts).map((c) => c.path));
   const orphans = submodulesUnder(root, PACKAGES_DIR).filter((p) => !wanted.has(p));
   for (const path of orphans) {
     if (prune) {
@@ -72,9 +76,9 @@ export function sync(root, { prune = false, log = console.log } = {}) {
 export function syncFrozen(root, { log = console.log } = {}) {
   const resolved = readResolved(root);
   if (!resolved) throw new Error(`no ${RESOLVED}; run "skill-solidly sync" first`);
-  const paths = Object.values(resolved.packages).map((p) => p.path);
+  const paths = Object.values(resolved.checkouts ?? {}).map((c) => c.path);
   initSubmodules(root, paths);
-  log(`initialized ${paths.length} package(s)`);
+  log(`initialized ${paths.length} repo checkout(s)`);
   return paths;
 }
 
@@ -84,13 +88,13 @@ export function check(root) {
   const resolved = readResolved(root);
   if (!resolved) return [`no ${RESOLVED}; run "skill-solidly sync"`];
 
-  for (const [name, p] of Object.entries(resolved.packages)) {
-    const link = gitlink(root, p.path);
-    if (!link) problems.push(`${name}: ${p.path} is not a submodule`);
-    else if (link !== p.sha) problems.push(`${name}: gitlink ${link.slice(0, 12)} differs from resolved ${p.sha.slice(0, 12)} (a bump that skipped "skill-solidly sync"?)`);
-    if (!existsSync(join(root, p.path, '.git'))) problems.push(`${name}: ${p.path} is not checked out; run "skill-solidly sync --frozen"`);
+  for (const [repo, c] of Object.entries(resolved.checkouts ?? {})) {
+    const link = gitlink(root, c.path);
+    if (!link) problems.push(`${repo}: ${c.path} is not a submodule`);
+    else if (link !== c.sha) problems.push(`${repo}: gitlink ${link.slice(0, 12)} differs from resolved ${c.sha.slice(0, 12)} (a bump that skipped "skill-solidly sync"?)`);
+    if (!existsSync(join(root, c.path, '.git'))) problems.push(`${repo}: ${c.path} is not checked out; run "skill-solidly sync --frozen"`);
   }
-  const wanted = new Set(Object.values(resolved.packages).map((p) => p.path));
+  const wanted = new Set(Object.values(resolved.checkouts ?? {}).map((c) => c.path));
   for (const path of submodulesUnder(root, PACKAGES_DIR)) {
     if (!wanted.has(path)) problems.push(`${path}: submodule not explained by the dependency graph`);
   }
@@ -134,9 +138,9 @@ export function check(root) {
   if (JSON.stringify(fresh.context ?? {}) !== JSON.stringify(resolved.context ?? {})) {
     problems.push(`context in ${RESOLVED} is stale; run "skill-solidly sync"`);
   }
-  for (const pkg of graph.selected.values()) {
-    for (const [exp, dir] of Object.entries(pkg.manifest.exports)) {
-      if (!existsSync(join(root, pkg.dir, dir, 'SKILL.md'))) problems.push(`${pkg.manifest.name}: export ${exp} has no ${dir}/SKILL.md`);
+  for (const pkg of graph.packages.values()) {
+    for (const [name, sk] of Object.entries(skillsOf(pkg.manifest))) {
+      if (!existsSync(join(root, pkg.path, sk.dir, 'SKILL.md'))) problems.push(`${pkg.manifest.name}: ${sk.role === 'part' ? 'part' : 'export'} ${name} has no ${sk.dir}/SKILL.md`);
     }
     for (const peer of pkg.manifest.peers) problems.push(...checkPeer(root, pkg.manifest.name, peer));
   }

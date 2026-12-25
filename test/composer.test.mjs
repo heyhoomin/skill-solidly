@@ -7,9 +7,9 @@ import { fakeGithub, sh, skill } from './helpers.mjs';
 
 const quiet = { log: () => {} };
 const read = (dir, path) => readFileSync(join(dir, path), 'utf8');
-const resolvedOf = (dir) => JSON.parse(read(dir, '.skill-solidly/resolved.json'));
+const resolvedOf = (dir) => JSON.parse(read(dir, 'skill-solidly/resolved.json'));
 const submodules = (dir) =>
-  sh(dir, 'ls-files', '-s', '--', 'third_party/agent-skills')
+  sh(dir, 'ls-files', '-s', '--', 'skill-solidly/packages')
     .split('\n')
     .filter((l) => l.startsWith('160000'))
     .map((l) => l.split('\t')[1])
@@ -72,9 +72,9 @@ describe('sync', () => {
     const dir = consumerWith(baseManifest);
     sync(dir, quiet);
     assert.deepEqual(submodules(dir), [
-      'third_party/agent-skills/finder-pkg', // named by the registry entry, not the repo
-      'third_party/agent-skills/loop',
-      'third_party/agent-skills/reviewer',
+      'skill-solidly/packages/finder-pkg', // named by the registry entry, not the repo
+      'skill-solidly/packages/loop',
+      'skill-solidly/packages/reviewer',
     ]);
     const r = resolvedOf(dir);
     assert.equal(r.packages['finder-pkg'].manifest, 'registry');
@@ -82,17 +82,20 @@ describe('sync', () => {
     assert.deepEqual(r.bindings.loop, {
       base_branch: 'main',
       round_cap: 5,
-      reviewer: { skill: 'third_party/agent-skills/reviewer/skills/reviewer' },
+      reviewer: { skill: 'skill-solidly/packages/reviewer/skills/reviewer' },
     });
-    assert.deepEqual(r.bindings.reviewer, { finder: { skill: 'third_party/agent-skills/finder-pkg/skills/find' } });
+    assert.deepEqual(r.bindings.reviewer, { finder: { skill: 'skill-solidly/packages/finder-pkg/skills/find' } });
     assert.match(r.packages['finder-pkg'].requestedBy[0], /reviewer\.finder \(default\)/);
 
     for (const target of ['.claude/skills', '.agents/skills']) {
       const w = read(dir, `${target}/round/SKILL.md`);
       assert.match(w, /^---\nname: round\ndescription: round skill\n---/);
-      assert.match(w, /Read third_party\/agent-skills\/loop\/skills\/round\/SKILL\.md/);
-      assert.match(w, /- reviewer: third_party\/agent-skills\/reviewer\/skills\/reviewer/);
-      assert.match(w, /- reviewer > finder: third_party\/agent-skills\/finder-pkg\/skills\/find/);
+      assert.match(w, /Read skill-solidly\/packages\/loop\/skills\/round\/SKILL\.md/);
+      assert.match(w, /- reviewer: skill-solidly\/packages\/reviewer\/skills\/reviewer/);
+      assert.match(w, /Package: loop, installed at skill-solidly\/packages\/loop/);
+      // Only the package's own bindings: the reviewer reads its finder binding when it runs.
+      assert.doesNotMatch(w, /finder/);
+      assert.match(w, /A bound skill reads its own bindings from skill-solidly\/resolved\.json/);
     }
     assert.deepEqual(check(dir), []);
   });
@@ -103,7 +106,7 @@ describe('sync', () => {
       { 'skills/mine/SKILL.md': skill('mine') },
     );
     sync(dir, quiet);
-    assert.deepEqual(submodules(dir), ['third_party/agent-skills/loop']);
+    assert.deepEqual(submodules(dir), ['skill-solidly/packages/loop']);
     const r = resolvedOf(dir);
     assert.deepEqual(r.bindings.loop.reviewer, { skill: 'skills/mine' });
     assert.equal(r.bindings.loop.round_cap, 3);
@@ -170,11 +173,12 @@ describe('optional params and context', () => {
     );
     sync(dir, quiet);
     const r = resolvedOf(dir);
-    assert.deepEqual(r.context['third_party/agent-skills/loop/skills/round'], [
+    assert.deepEqual(r.context['skill-solidly/packages/loop/skills/round'], [
       { file: 'docs/incidents.md', when: 'a reviewer fails twice in a row' },
-      { file: 'third_party/agent-skills/notes/lessons/rounds.md', when: 'a round will not converge' },
+      { file: 'skill-solidly/packages/notes/lessons/rounds.md', when: 'a round will not converge' },
     ]);
-    assert.match(r.packages.notes.requestedBy[0], /context for loop:round/);
+    assert.match(r.checkouts['pk/notes'].requestedBy[0], /context for loop:round/);
+    assert.equal(r.packages.notes, undefined); // a repo used only for files is a checkout, not a package
     const w = read(dir, '.agents/skills/round/SKILL.md');
     assert.match(w, /read each file only when its condition applies/);
     assert.match(w, /- docs\/incidents\.md: when a reviewer fails twice in a row/);
@@ -189,7 +193,7 @@ describe('optional params and context', () => {
 
   test('context for an unknown export is an error', () => {
     const dir = consumerWith([...baseManifest, 'context:', '  loop:nope:', '    - { file: ./x.md, when: always }']);
-    assert.throws(() => sync(dir, quiet), /context loop:nope: no export "nope"/);
+    assert.throws(() => sync(dir, quiet), /context loop:nope: no skill "nope"/);
   });
 });
 
@@ -255,6 +259,104 @@ describe('shared settings', () => {
   });
 });
 
+describe('monorepos and the agent surface', () => {
+  beforeEach(setupChain);
+
+  /** pk/skills holds two packages: alpha (entry x, defaults to ../b's part) and beta (part y). */
+  function monorepo() {
+    gh.commit('pk/skills', {
+      'a/skill-solidly.yml': [
+        'name: alpha',
+        'exports:',
+        '  x: skills/x',
+        'params:',
+        '  helper: { type: skill, default: "../b/skills/y" }',
+        '',
+      ].join('\n'),
+      'a/skills/x/SKILL.md': skill('x', 'Use the skill bound to `helper`.'),
+      'b/skill-solidly.yml': [
+        'name: beta',
+        'parts:',
+        '  y: skills/y',
+        'params:',
+        '  depth: { type: int, default: 2 }',
+        '',
+      ].join('\n'),
+      'b/skills/y/SKILL.md': skill('y'),
+    });
+  }
+
+  test('packages in one repo share one checkout; relative defaults stay in that repo', () => {
+    monorepo();
+    const dir = gh.consumer({ 'skill-solidly.yml': 'dependencies:\n  alpha: pk/skills/a#main\nenable:\n  - alpha:x\n' });
+    sync(dir, quiet);
+    assert.deepEqual(submodules(dir), ['skill-solidly/packages/skills']);
+    const r = resolvedOf(dir);
+    assert.equal(r.packages.alpha.path, 'skill-solidly/packages/skills/a');
+    assert.equal(r.packages.beta.path, 'skill-solidly/packages/skills/b');
+    assert.equal(r.packages.alpha.sha, r.packages.beta.sha);
+    assert.deepEqual(r.bindings.alpha, { helper: { skill: 'skill-solidly/packages/skills/b/skills/y' } });
+    assert.deepEqual(r.bindings.beta, { depth: 2 });
+    assert.match(r.packages.beta.requestedBy[0], /alpha\.helper \(default\)/);
+    assert.deepEqual(check(dir), []);
+  });
+
+  test('a part stays off the menu unless the consumer opts in', () => {
+    monorepo();
+    const base = 'dependencies:\n  alpha: pk/skills/a#main\nenable:\n';
+    const dir = gh.consumer({ 'skill-solidly.yml': `${base}  - beta:y\n` });
+    assert.throws(() => sync(dir, quiet), /beta:y: "y" is a building block \(a part\).*allow_part: true/);
+    writeFileSync(join(dir, 'skill-solidly.yml'), `${base}  - { skill: beta:y, allow_part: true }\n`);
+    sync(dir, quiet);
+    assert.equal(existsSync(join(dir, '.claude/skills/y/SKILL.md')), true);
+  });
+
+  test('the consumer names, describes and limits invocation of its surface', () => {
+    const dir = consumerWith([
+      'targets: [claude, codex]',
+      'dependencies:',
+      '  loop: pk/loop#main',
+      'enable:',
+      '  - { skill: loop:round, as: review, description: "Handle a finished review round.", invocation: explicit }',
+    ]);
+    sync(dir, quiet);
+    const w = read(dir, '.claude/skills/review/SKILL.md');
+    assert.match(w, /^---\nname: review\ndescription: Handle a finished review round\.\ndisable-model-invocation: true\n---/);
+    // Codex has no way to keep a skill off the model's own choices, so an explicit skill isn't written there.
+    assert.equal(existsSync(join(dir, '.agents/skills/review')), false);
+    assert.deepEqual(check(dir), []);
+  });
+
+  test('a consumer argument can name another dependency\'s skill as alias:skill', () => {
+    monorepo();
+    const dir = gh.consumer({
+      'skill-solidly.yml': [
+        'dependencies:',
+        '  alpha: pk/skills/a#main',
+        '  loop: pk/loop#main',
+        'args:',
+        '  alpha:',
+        '    helper: loop:round',
+        '',
+      ].join('\n'),
+      'AGENTS.md': '## Review Rules\n',
+    });
+    sync(dir, quiet);
+    const r = resolvedOf(dir);
+    assert.deepEqual(r.bindings.alpha.helper, { skill: 'skill-solidly/packages/loop/skills/round' });
+    assert.equal(r.packages.beta, undefined); // the replaced default's package is not wanted
+  });
+
+  test('a relative reference may not leave its repo', () => {
+    gh.commit('pk/escape', {
+      'skill-solidly.yml': 'name: escape\nexports:\n  e: skills/e\nparams:\n  out: { type: skill, default: "../../elsewhere" }\n',
+      'skills/e/SKILL.md': skill('e'),
+    });
+    const dir = gh.consumer({ 'skill-solidly.yml': 'dependencies:\n  escape: pk/escape#main\n' });
+    assert.throws(() => sync(dir, quiet), /leaves its repo/);
+  });
+});
+
 describe('version conflicts', () => {
   beforeEach(() => {
     gh = fakeGithub();
@@ -317,9 +419,9 @@ describe('check', () => {
       [...baseManifest, 'args:', '  loop:', '    reviewer: ./skills/mine', ''].join('\n'),
     );
     sync(dir, quiet);
-    assert.match(check(dir).join('\n'), /third_party\/agent-skills\/reviewer: submodule not explained/);
+    assert.match(check(dir).join('\n'), /skill-solidly\/packages\/reviewer: submodule not explained/);
     sync(dir, { ...quiet, prune: true });
-    assert.deepEqual(submodules(dir), ['third_party/agent-skills/loop']);
+    assert.deepEqual(submodules(dir), ['skill-solidly/packages/loop']);
     assert.deepEqual(check(dir), []);
   });
 
@@ -341,9 +443,9 @@ describe('sync --frozen', () => {
     sh(dir, 'commit', '-q', '-m', 'sync');
     const clone = join(gh.tmp, 'clone');
     sh(gh.tmp, 'clone', '-q', dir, clone);
-    assert.equal(existsSync(join(clone, 'third_party/agent-skills/loop/skills')), false);
+    assert.equal(existsSync(join(clone, 'skill-solidly/packages/loop/skills')), false);
     syncFrozen(clone, quiet);
-    assert.equal(existsSync(join(clone, 'third_party/agent-skills/finder-pkg/skills/find/SKILL.md')), true);
+    assert.equal(existsSync(join(clone, 'skill-solidly/packages/finder-pkg/skills/find/SKILL.md')), true);
     assert.deepEqual(check(clone), []);
   });
 });
