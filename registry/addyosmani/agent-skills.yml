@@ -1,0 +1,37 @@
+# Registry entry for https://github.com/addyosmani/agent-skills, which ships no skill-solidly manifest.
+# Upstream is fetched unmodified; this file only describes it. If upstream
+# adds its own skill-solidly.yml, that wins over this entry.
+# Drafted with scripts/draft-registry-entry.mjs, then reviewed by hand.
+name: addyosmani-agent-skills
+description: 'Addy Osmani''s lifecycle skills: spec, plan, build, test, review, simplify, ship'
+license: MIT
+homepage: https://github.com/addyosmani/agent-skills
+versions:
+- from: 6d9652ef3c1d10676d2bd61284e66c86cd3c6b41
+  exports:
+    accessibility-engineering: skills/accessibility-engineering
+    api-and-interface-design: skills/api-and-interface-design
+    browser-testing-with-devtools: skills/browser-testing-with-devtools
+    ci-cd-and-automation: skills/ci-cd-and-automation
+    code-review-and-quality: skills/code-review-and-quality
+    code-simplification: skills/code-simplification
+    constraint-driven-development: skills/constraint-driven-development
+    context-engineering: skills/context-engineering
+    debugging-and-error-recovery: skills/debugging-and-error-recovery
+    deprecation-and-migration: skills/deprecation-and-migration
+    documentation-and-adrs: skills/documentation-and-adrs
+    doubt-driven-development: skills/doubt-driven-development
+    frontend-ui-engineering: skills/frontend-ui-engineering
+    git-workflow-and-versioning: skills/git-workflow-and-versioning
+    idea-refine: skills/idea-refine
+    incremental-implementation: skills/incremental-implementation
+    interview-me: skills/interview-me
+    observability-and-instrumentation: skills/observability-and-instrumentation
+    performance-optimization: skills/performance-optimization
+    planning-and-task-breakdown: skills/planning-and-task-breakdown
+    security-and-hardening: skills/security-and-hardening
+    shipping-and-launch: skills/shipping-and-launch
+    source-driven-development: skills/source-driven-development
+    spec-driven-development: skills/spec-driven-development
+    test-driven-development: skills/test-driven-development
+    using-agent-skills: skills/using-agent-skills

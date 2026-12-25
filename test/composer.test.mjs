@@ -388,6 +388,79 @@ describe('monorepos and the agent surface', () => {
   });
 });
 
+describe('registry versions and precedence', () => {
+  beforeEach(setupChain);
+
+  /** up/moving: a skill that moved folders between two commits; the registry knows both layouts. */
+  function moving() {
+    const v1 = gh.commit('up/moving', { 'old/thing/SKILL.md': skill('thing') });
+    const v2 = gh.commit('up/moving', { 'new/thing/SKILL.md': skill('thing'), 'old/thing/SKILL.md': '' });
+    writeFileSync(
+      join(process.env.SKILL_SOLIDLY_REGISTRY, 'up', 'moving.yml'),
+      [
+        'name: moving',
+        'versions:',
+        `  - from: ${v1}`,
+        '    exports: { thing: old/thing }',
+        `  - from: ${v2}`,
+        '    exports: { thing: new/thing }',
+        '',
+      ].join('\n'),
+    );
+    return { v1, v2 };
+  }
+
+  test('the registry block for the commit in use wins', () => {
+    const { v1, v2 } = moving();
+    for (const [sha, path] of [[v1, 'old/thing'], [v2, 'new/thing']]) {
+      const dir = gh.consumer({ 'skill-solidly.yml': `dependencies:\n  moving: up/moving#${sha}\nenable:\n  - moving:thing\n` });
+      sync(dir, quiet);
+      const r = resolvedOf(dir);
+      assert.equal(r.packages.moving.registryVersion, sha);
+      assert.match(read(dir, '.claude/skills/thing/SKILL.md'), new RegExp(`up-moving/${path}/SKILL\\.md`));
+      assert.deepEqual(check(dir), []);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a package's own manifest beats the registry entry", () => {
+    moving();
+    gh.commit('up/moving', {
+      'skill-solidly.yml': 'name: moving\nexports:\n  thing: new/thing\n  extra: new/extra\n',
+      'new/extra/SKILL.md': skill('extra'),
+    });
+    const dir = gh.consumer({ 'skill-solidly.yml': 'dependencies:\n  moving: up/moving#main\nenable:\n  - moving:extra\n' });
+    sync(dir, quiet);
+    assert.equal(resolvedOf(dir).packages.moving.manifest, 'package');
+    assert.equal(resolvedOf(dir).packages.moving.registryVersion, undefined);
+    assert.deepEqual(check(dir), []);
+  });
+
+  test("the consumer's extension is overlaid on whichever manifest is used", () => {
+    const { v2 } = moving();
+    gh.commit('up/moving', { 'new/bonus/SKILL.md': skill('bonus') });
+    const dir = gh.consumer({
+      'skill-solidly.yml': [
+        'dependencies:',
+        '  moving: up/moving#main',
+        'enable:',
+        '  - moving:thing',
+        '  - moving:bonus',
+        'extensions:',
+        '  up/moving:',
+        '    exports: { bonus: new/bonus }',
+        '',
+      ].join('\n'),
+    });
+    sync(dir, quiet);
+    const r = resolvedOf(dir);
+    assert.equal(r.packages.moving.manifest, 'registry + consumer extension');
+    assert.equal(r.packages.moving.registryVersion, v2);
+    assert.equal(existsSync(join(dir, '.claude/skills/thing/SKILL.md')), true);
+    assert.equal(existsSync(join(dir, '.claude/skills/bonus/SKILL.md')), true);
+  });
+});
+
 describe('version conflicts', () => {
   beforeEach(() => {
     gh = fakeGithub();

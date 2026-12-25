@@ -1,0 +1,14 @@
+# Registry entry for https://github.com/unclebob/mutator, which ships no skill-solidly manifest.
+# Upstream is fetched unmodified; this file only describes it. If upstream
+# adds its own skill-solidly.yml, that wins over this entry.
+# Drafted with scripts/draft-registry-entry.mjs, then reviewed by hand.
+# Known gap: mutator expects crapper checked out at ../crapper, but
+# skill-solidly names checkouts <owner>-<repo> (unclebob-crapper). Until
+# tools get their own placement rules, point mutator at crapper by hand.
+name: mutator
+description: 'CLI: mutation testing (no skills: a tool other skills use)'
+license: 0BSD
+homepage: https://github.com/unclebob/mutator
+versions:
+- from: 264dc965fa79b60942018143e7e323b517635a69
+  exports: {}

@@ -203,8 +203,16 @@ export function resolveGraph(root, { fetch = true, previous = null, log = () => 
       if (w.exact && subdir && !existsSync(join(root, path, MANIFEST))) {
         throw new Error(`${w.requester}: ${w.repo}/${subdir} has no ${MANIFEST}`);
       }
-      const { manifest, source } = loadPackageManifest(join(root, path), w.repo, subdir, consumer.extensions);
-      next.set(key, { key, repo: w.repo, subdir, path, sha: checkout.sha, manifest, source });
+      const chooseVersion = (blocks) => {
+        // Offline, reuse the block the last sync chose for this package.
+        const was = Object.values(previous?.packages ?? {}).find((p) => p.repo === w.repo && (p.subdir ?? '') === subdir)?.registryVersion;
+        if (!fetch) return blocks.find((b) => b.from === was) ?? blocks.at(-1);
+        const sub = join(root, checkout.dir);
+        const fits = blocks.filter((b) => !b.from || b.from === checkout.sha || isAncestor(sub, w.repo, b.from, checkout.sha));
+        return fits.at(-1) ?? blocks[0];
+      };
+      const { manifest, source, version } = loadPackageManifest(join(root, path), w.repo, subdir, consumer.extensions, chooseVersion);
+      next.set(key, { key, repo: w.repo, subdir, path, sha: checkout.sha, manifest, source, version });
     }
     if ([...next.keys()].sort().join() !== [...packages.keys()].sort().join()) changed = true;
     packages.clear();
@@ -360,6 +368,7 @@ function finish(root, consumer, checkouts, packages, repoWants, pkgWants, aliasT
       sha: pkg.sha,
       path: pkg.path,
       manifest: pkg.source,
+      ...(pkg.version ? { registryVersion: pkg.version } : {}),
       requestedBy: [...new Set(pkgWants.filter((w) => w.key === pkg.key).map((w) => w.requester))],
     };
   }

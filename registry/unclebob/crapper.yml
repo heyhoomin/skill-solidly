@@ -1,0 +1,11 @@
+# Registry entry for https://github.com/unclebob/crapper, which ships no skill-solidly manifest.
+# Upstream is fetched unmodified; this file only describes it. If upstream
+# adds its own skill-solidly.yml, that wins over this entry.
+# Drafted with scripts/draft-registry-entry.mjs, then reviewed by hand.
+name: crapper
+description: 'CLI: CRAP score per function (complexity against coverage) (no skills: a tool other skills use)'
+license: 0BSD
+homepage: https://github.com/unclebob/crapper
+versions:
+- from: fdd0c01387e4211c74b23c2cdd11c06d90883838
+  exports: {}

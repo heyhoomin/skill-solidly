@@ -139,7 +139,34 @@ A wrapper lists only its own package's bindings. Deeper ones are read by each bo
 
 ## Registry
 
-`registry/<owner>/<repo>.yml` describes upstream repos that ship no manifest (exports, dependencies, license). Lookup order for a repo's root package: its own `skill-solidly.yml`, then the consumer's `extensions`, then the registry. In this proof of concept the registry ships inside the composer.
+`registry/<owner>/<repo>.yml` describes upstream repos that ship no manifest: their skills, dependencies and license. Upstream is always fetched unmodified; an entry only describes it. Entries so far: `mattpocock/skills` (30 skills), `addyosmani/agent-skills` (26), `juliusbrussee/caveman` (22), `humanlayer/skills` (7), `michael-denyer/pstack-claude` (69), `unclebob/ub-mode`, and the `unclebob/crapper`, `dryer` and `mutator` CLIs that ub-mode depends on. In this proof of concept the registry ships inside the composer.
+
+**Precedence.** For each package:
+
+1. **The package's own `skill-solidly.yml` wins.** Once an upstream ships one, the registry entry is ignored for that repo, so upstreams can take ownership of their manifest at any time.
+2. Otherwise, for a repo's root package, **the registry entry**.
+3. Then the consumer's **`extensions`** entry for it (keyed `owner/repo`, or `owner/repo/dir` for a package in a folder), if any, is overlaid on whichever of the two was used: maps such as `exports` and `params` merge key by key, other fields are replaced. The consumer has the last word in its own repo.
+
+`resolved.json` records which applied (`manifest`: `package`, `registry`, `registry + consumer extension`, …).
+
+**Versions.** Upstreams move files around, so an entry is a list of `versions`, oldest first. Each block holds from its `from` commit onward, until a later block's `from`:
+
+```yaml
+name: mattpocock-skills
+license: MIT
+versions:
+  - from: 6634aff3416b6cd9cc6ac825ab68349096ff35eb
+    exports:
+      code-review: skills/engineering/code-review
+  # when upstream reorganizes, add a block instead of editing the old one:
+  # - from: <first commit with the new layout>
+  #   exports:
+  #     code-review: skills/review/code-review
+```
+
+`sync` uses the newest block whose `from` is the pinned commit or one of its ancestors, and records it (`registryVersion`). A commit older than every block gets the oldest block. Whatever block applies, `check` verifies that every skill it names exists at the pinned commit, so a stale entry fails loudly instead of silently.
+
+**Maintaining entries.** `node scripts/draft-registry-entry.mjs <checkout> <owner/repo>` drafts an entry from a local checkout (review it by hand). `node scripts/check-registry.mjs` checks every block of every entry against GitHub.
 
 ## What `check` verifies
 

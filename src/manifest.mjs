@@ -78,18 +78,57 @@ export function skillsOf(manifest) {
   };
 }
 
+/** Overlay a consumer extension on a manifest: maps merge key by key, everything else is replaced. */
+export function mergeManifest(base, ext) {
+  const out = { ...base, ...ext };
+  for (const k of ['exports', 'parts', 'params', 'dependencies', 'tools']) {
+    if (base[k] || ext[k]) out[k] = { ...(base[k] ?? {}), ...(ext[k] ?? {}) };
+  }
+  return out;
+}
+
 /**
- * Find a package's manifest: its own file, or for a repo's root package a
- * consumer extension or the registry. `dir` is the package's directory.
+ * A registry entry, resolved to one manifest. An entry either is a manifest,
+ * or has `versions`: blocks, oldest first, each holding from its `from`
+ * commit onward until a later block's `from`. `choose(blocks)` picks the block
+ * for the commit being used (it needs git history, so the resolver supplies it).
  */
-export function loadPackageManifest(dir, repo, subdir, extensions = {}) {
+export function registryManifest(entry, choose) {
+  if (!Array.isArray(entry.versions)) return { raw: entry, version: null };
+  if (entry.versions.length === 0) throw new Error('registry entry has an empty versions list');
+  const block = entry.versions.length === 1 || !choose ? entry.versions.at(-1) : choose(entry.versions);
+  const { versions, ...top } = entry;
+  const { from, ...fields } = block;
+  return { raw: { ...top, ...fields }, version: from ?? null };
+}
+
+/**
+ * Find a package's manifest. Precedence:
+ *   1. the package's own skill-solidly.yml: upstream knows its package best;
+ *   2. otherwise, for a repo's root package, the registry entry (versioned);
+ * then the consumer's `extensions` entry for it, if any, is overlaid on top:
+ * the consumer has the last word in its own repo.
+ */
+export function loadPackageManifest(dir, repo, subdir, extensions = {}, chooseVersion = null) {
   const fallbackName = subdir ? subdir.split('/').pop() : repo.split('/')[1];
+  let raw = {};
+  let source = 'none';
+  let version = null;
   const own = join(dir, MANIFEST);
-  if (existsSync(own)) return { source: 'package', manifest: normalizePackage(readYaml(own), fallbackName) };
-  if (!subdir && extensions[repo]) return { source: 'consumer extension', manifest: normalizePackage(extensions[repo], fallbackName) };
   const entry = join(registryDir(), `${repo}.yml`);
-  if (!subdir && existsSync(entry)) return { source: 'registry', manifest: normalizePackage(readYaml(entry), fallbackName) };
-  return { source: 'none', manifest: normalizePackage({}, fallbackName) };
+  if (existsSync(own)) {
+    raw = readYaml(own);
+    source = 'package';
+  } else if (!subdir && existsSync(entry)) {
+    ({ raw, version } = registryManifest(readYaml(entry), chooseVersion));
+    source = 'registry';
+  }
+  const ext = extensions[subdir ? `${repo}/${subdir}` : repo];
+  if (ext) {
+    raw = mergeManifest(raw, ext);
+    source = source === 'none' ? 'consumer extension' : `${source} + consumer extension`;
+  }
+  return { source, version, manifest: normalizePackage(raw, fallbackName) };
 }
 
 /** Read the consumer manifest at the repo root. */

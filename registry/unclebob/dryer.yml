@@ -1,0 +1,11 @@
+# Registry entry for https://github.com/unclebob/dryer, which ships no skill-solidly manifest.
+# Upstream is fetched unmodified; this file only describes it. If upstream
+# adds its own skill-solidly.yml, that wins over this entry.
+# Drafted with scripts/draft-registry-entry.mjs, then reviewed by hand.
+name: dryer
+description: 'CLI: structural duplicate-code detection (no skills: a tool other skills use)'
+license: 0BSD
+homepage: https://github.com/unclebob/dryer
+versions:
+- from: ad371d460854b937039410d2c3889a4da94a753a
+  exports: {}

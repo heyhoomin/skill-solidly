@@ -1,0 +1,84 @@
+# Registry entry for https://github.com/michael-denyer/pstack-claude, which ships no skill-solidly manifest.
+# Upstream is fetched unmodified; this file only describes it. If upstream
+# adds its own skill-solidly.yml, that wins over this entry.
+# Drafted with scripts/draft-registry-entry.mjs, then reviewed by hand.
+# pstack's skills hand off to each other by name (poteto-mode routes to the
+# rest). They all live in plugins/pstack/skills/<name>/ inside this package's
+# checkout; an agent following a hand-off finds the named skill there.
+# Not exported: plugins/pstack/grok/skills/pstack-routing (Grok-specific).
+name: pstack-claude
+description: Community port of Lauren Tan's pstack to Claude Code, Codex and other agents
+license: MIT
+homepage: https://github.com/michael-denyer/pstack-claude
+versions:
+- from: ef14a979d2c0769e98d11ec2d45ac0a41ceaea6c
+  exports:
+    architect: plugins/pstack/skills/architect
+    arena: plugins/pstack/skills/arena
+    automate-me: plugins/pstack/skills/automate-me
+    babysit: plugins/pstack/skills/babysit
+    benchmark-checklist: plugins/pstack/skills/benchmark-checklist
+    blast-radius: plugins/pstack/skills/blast-radius
+    bro: plugins/pstack/skills/bro
+    correct: plugins/pstack/skills/correct
+    create-formal-verification-skill: plugins/pstack/skills/create-formal-verification-skill
+    create-verification-skill: plugins/pstack/skills/create-verification-skill
+    deslop: plugins/pstack/skills/deslop
+    figure-it-out: plugins/pstack/skills/figure-it-out
+    fix-ci: plugins/pstack/skills/fix-ci
+    fix-merge-conflicts: plugins/pstack/skills/fix-merge-conflicts
+    get-pr-comments: plugins/pstack/skills/get-pr-comments
+    how: plugins/pstack/skills/how
+    in-your-own-words: plugins/pstack/skills/in-your-own-words
+    interrogate: plugins/pstack/skills/interrogate
+    ketchup: plugins/pstack/skills/ketchup
+    ketchup-video: plugins/pstack/skills/ketchup-video
+    maintain-formal-verification-skill: plugins/pstack/skills/maintain-formal-verification-skill
+    maintain-verification-skill: plugins/pstack/skills/maintain-verification-skill
+    make-pr-easy-to-review: plugins/pstack/skills/make-pr-easy-to-review
+    no-comments: plugins/pstack/skills/no-comments
+    no-prose: plugins/pstack/skills/no-prose
+    poteto-help: plugins/pstack/skills/poteto-help
+    poteto-mode: plugins/pstack/skills/poteto-mode
+    principle-attack-the-premise: plugins/pstack/skills/principle-attack-the-premise
+    principle-boundary-discipline: plugins/pstack/skills/principle-boundary-discipline
+    principle-build-the-lever: plugins/pstack/skills/principle-build-the-lever
+    principle-encode-lessons-in-structure: plugins/pstack/skills/principle-encode-lessons-in-structure
+    principle-exhaust-the-design-space: plugins/pstack/skills/principle-exhaust-the-design-space
+    principle-experience-first: plugins/pstack/skills/principle-experience-first
+    principle-explain-the-number: plugins/pstack/skills/principle-explain-the-number
+    principle-fix-root-causes: plugins/pstack/skills/principle-fix-root-causes
+    principle-foundational-thinking: plugins/pstack/skills/principle-foundational-thinking
+    principle-guard-the-context-window: plugins/pstack/skills/principle-guard-the-context-window
+    principle-laziness-protocol: plugins/pstack/skills/principle-laziness-protocol
+    principle-make-operations-idempotent: plugins/pstack/skills/principle-make-operations-idempotent
+    principle-migrate-callers-then-delete-legacy-apis: plugins/pstack/skills/principle-migrate-callers-then-delete-legacy-apis
+    principle-minimize-reader-load: plugins/pstack/skills/principle-minimize-reader-load
+    principle-model-the-domain: plugins/pstack/skills/principle-model-the-domain
+    principle-never-block-on-the-human: plugins/pstack/skills/principle-never-block-on-the-human
+    principle-outcome-oriented-execution: plugins/pstack/skills/principle-outcome-oriented-execution
+    principle-prove-it-works: plugins/pstack/skills/principle-prove-it-works
+    principle-redesign-from-first-principles: plugins/pstack/skills/principle-redesign-from-first-principles
+    principle-separate-before-serializing-shared-state: plugins/pstack/skills/principle-separate-before-serializing-shared-state
+    principle-sequence-verifiable-units: plugins/pstack/skills/principle-sequence-verifiable-units
+    principle-subtract-before-you-add: plugins/pstack/skills/principle-subtract-before-you-add
+    principle-test-behavior-not-implementation: plugins/pstack/skills/principle-test-behavior-not-implementation
+    principle-type-system-discipline: plugins/pstack/skills/principle-type-system-discipline
+    recall: plugins/pstack/skills/recall
+    reflect: plugins/pstack/skills/reflect
+    reframe: plugins/pstack/skills/reframe
+    setup-pstack: plugins/pstack/skills/setup-pstack
+    sharpen: plugins/pstack/skills/sharpen
+    show-me-your-work: plugins/pstack/skills/show-me-your-work
+    statechart: plugins/pstack/skills/statechart
+    swarm: plugins/pstack/skills/swarm
+    tdd: plugins/pstack/skills/tdd
+    teach: plugins/pstack/skills/teach
+    technical-writing: plugins/pstack/skills/technical-writing
+    thermo-nuclear-code-quality-review: plugins/pstack/skills/thermo-nuclear-code-quality-review
+    thermo-nuclear-review: plugins/pstack/skills/thermo-nuclear-review
+    thermos: plugins/pstack/skills/thermos
+    typescript-best-practices: plugins/pstack/skills/typescript-best-practices
+    unslop: plugins/pstack/skills/unslop
+    what-did-i-get-done: plugins/pstack/skills/what-did-i-get-done
+    why: plugins/pstack/skills/why

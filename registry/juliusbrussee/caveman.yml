@@ -1,0 +1,34 @@
+# Registry entry for https://github.com/JuliusBrussee/caveman, which ships no skill-solidly manifest.
+# Upstream is fetched unmodified; this file only describes it. If upstream
+# adds its own skill-solidly.yml, that wins over this entry.
+# Drafted with scripts/draft-registry-entry.mjs, then reviewed by hand.
+# Exports skills/*; the copies under plugins/caveman/skills/ duplicate some of them.
+name: caveman
+description: Terse "caveman" output style and companion skills, to cut output tokens
+license: Apache-2.0 (some files MIT; see LICENSING.md upstream)
+homepage: https://github.com/JuliusBrussee/caveman
+versions:
+- from: c5fea1e0b4f1a619f1c92f0ca5faa78d746bff97
+  exports:
+    cavecrew: skills/cavecrew
+    caveman: skills/caveman
+    caveman-commit: skills/caveman-commit
+    caveman-compress: skills/caveman-compress
+    caveman-discover: skills/caveman-discover
+    caveman-evidence-review: skills/caveman-evidence-review
+    caveman-explore: skills/caveman-explore
+    caveman-help: skills/caveman-help
+    caveman-learn: skills/caveman-learn
+    caveman-manage: skills/caveman-manage
+    caveman-optimize: skills/caveman-optimize
+    caveman-review: skills/caveman-review
+    caveman-setup: skills/caveman-setup
+    caveman-stats: skills/caveman-stats
+    investigate-first: skills/investigate-first
+    lean-build: skills/lean-build
+    megacave: skills/megacave
+    migration: skills/migration
+    safe-refactor: skills/safe-refactor
+    surgical-patch: skills/surgical-patch
+    ultracave: skills/ultracave
+    verify-and-stop: skills/verify-and-stop

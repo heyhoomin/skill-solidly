@@ -1,0 +1,18 @@
+# Registry entry for https://github.com/unclebob/ub-mode, which ships no skill-solidly manifest.
+# Upstream is fetched unmodified; this file only describes it. If upstream
+# adds its own skill-solidly.yml, that wins over this entry.
+# Drafted with scripts/draft-registry-entry.mjs, then reviewed by hand.
+# The skill uses the crapper, dryer and mutator CLIs, so they are dependencies
+# and get checked out beside it (as unclebob-crapper and so on).
+name: ub-mode
+description: 'Uncle Bob''s reduced principles: make it work, make it right, practice; with crapper, dryer and mutator as gates'
+license: MIT
+homepage: https://github.com/unclebob/ub-mode
+versions:
+- from: 3da62bf3fcfd2034de41f30d920d2739e566171f
+  exports:
+    ub-mode: .
+  dependencies:
+    crapper: unclebob/crapper#fdd0c01387e4211c74b23c2cdd11c06d90883838
+    dryer: unclebob/dryer#ad371d460854b937039410d2c3889a4da94a753a
+    mutator: unclebob/mutator#264dc965fa79b60942018143e7e323b517635a69

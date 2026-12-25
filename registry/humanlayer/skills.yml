@@ -1,0 +1,18 @@
+# Registry entry for https://github.com/humanlayer/skills, which ships no skill-solidly manifest.
+# Upstream is fetched unmodified; this file only describes it. If upstream
+# adds its own skill-solidly.yml, that wins over this entry.
+# Drafted with scripts/draft-registry-entry.mjs, then reviewed by hand.
+name: humanlayer-skills
+description: HumanLayer's published skills (show-me, visual-pr, rpi and others)
+license: MIT
+homepage: https://github.com/humanlayer/skills
+versions:
+- from: 4d69d20f6e9b57b4fcf0d501ccfb1be961f0f329
+  exports:
+    build-iterated-agentic-loop: plugins/build-iterated-agentic-loop/skills/build-iterated-agentic-loop
+    design-control-loop: plugins/design-control-loop/skills/design-control-loop
+    improve-claude-md: plugins/improve-claude-md/skills/improve-claude-md
+    narrow-react-prop-types: plugins/narrow-react-prop-types/skills/narrow-react-prop-types
+    rpi: plugins/rpi/skills/rpi
+    show-me: plugins/show-me/skills/show-me
+    visual-pr: plugins/visual-pr/skills/visual-pr
