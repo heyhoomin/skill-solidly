@@ -92,22 +92,6 @@ export function loadPackageManifest(dir, repo, subdir, extensions = {}) {
   return { source: 'none', manifest: normalizePackage({}, fallbackName) };
 }
 
-/**
- * The directory-friendly name of a repo before it is fetched: the name a
- * consumer extension or registry entry gives it (mattpocock/skills is
- * "mattpocock-skills"), else the repo's own name.
- */
-export function preferredDirName(repo, extensions = {}) {
-  const ext = extensions[repo]?.name;
-  if (ext) return ext;
-  const entry = join(registryDir(), `${repo}.yml`);
-  if (existsSync(entry)) {
-    const name = readYaml(entry).name;
-    if (typeof name === 'string' && /^[\w.-]+$/.test(name)) return name;
-  }
-  return repo.split('/')[1];
-}
-
 /** Read the consumer manifest at the repo root. */
 export function loadConsumer(root) {
   const path = join(root, MANIFEST);

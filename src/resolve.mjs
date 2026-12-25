@@ -16,7 +16,6 @@ import {
   MANIFEST,
   PACKAGES_DIR,
   parseRef,
-  preferredDirName,
   skillsOf,
 } from './manifest.mjs';
 
@@ -75,12 +74,11 @@ export function resolveGraph(root, { fetch = true, previous = null, log = () => 
   const packages = new Map(); // key -> { key, repo, subdir, path, manifest, source }
   const aliasToKey = {};
 
+  // Every checkout is named <owner>-<repo>: predictable, and two repos with
+  // the same name (say, two "skills" repos) can never collide.
   const dirFor = (repo) => {
     if (dirs.has(repo)) return dirs.get(repo);
-    const owner = repo.split('/')[0];
-    const name = preferredDirName(repo, consumer.extensions);
-    const taken = new Set(dirs.values());
-    const dir = `${PACKAGES_DIR}/${taken.has(`${PACKAGES_DIR}/${name}`) ? `${owner}__${name}` : name}`;
+    const dir = `${PACKAGES_DIR}/${repo.replace('/', '-')}`;
     dirs.set(repo, dir);
     return dir;
   };

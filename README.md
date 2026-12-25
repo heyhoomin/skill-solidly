@@ -35,8 +35,8 @@ Add `skill-solidly/` to your linters' and formatters' ignore lists.
 ```yaml
 targets: [claude, codex]              # agents to write wrappers for
 dependencies:                         # alias: owner/repo[/package-dir]#ref (branch, tag or commit)
-  file-pr: heyhoomin/skills/file-pr#main
-  review-loop: heyhoomin/skills/review-loop#main
+  file-pr: heyhoomin/skills/skills/file-pr#main
+  review-loop: heyhoomin/skills/skills/review-loop#main
 enable:                               # the agent's surface: alias:skill, or an object
   - file-pr:file-pr
   - { skill: review-loop:review-round, description: "Handle a review round that came back." }
@@ -81,13 +81,13 @@ context:                              # extra reading for a skill, loaded only w
 name: review-loop
 description: One line
 exports:                              # entry points: skills meant for an agent's menu
-  review-round: skills/review-round
+  review-round: review-round
 parts:                                # building blocks: used by other skills, enabled only on opt-in
-  review-address-or-punt: skills/review-address-or-punt
+  review-address-or-punt: review-address-or-punt
 params:                               # the package's signature
   round_cap: { type: int, default: 5 }
   issue_tracker: { type: "enum[none, github, linear]", default: none }
-  claude_reviewer: { type: skill, default: "../reviewer-claude/skills/reviewer" }   # same repo, same commit
+  claude_reviewer: { type: skill, default: "../reviewer-claude" }                   # same repo, same commit
   extra_patterns: { type: file, default: null }                                     # optional: unset by default
 dependencies: {}                      # packages always needed: alias -> reference
 peers:                                # things the consumer must provide; checked, never fetched
@@ -112,7 +112,7 @@ peers:                                # things the consumer must provide; checke
 1. Start from the consumer's `dependencies`.
 2. For each package, follow its `dependencies` and, for each skill or file param, the consumer's argument or setting if given, otherwise the default. A replaced default is never fetched.
 3. One commit per repo. When two packages want the same repo at different commits: a `pins` entry wins; otherwise, if one commit is an ancestor of the other, the newer one wins; otherwise sync stops and asks for a pin.
-4. Check out each repo once at `skill-solidly/packages/<name>`, find the packages in it, write `skill-solidly/resolved.json` (checkouts, packages, every param's binding and its source, context), and generate wrappers.
+4. Check out each repo once at `skill-solidly/packages/<owner>-<repo>`, find the packages in it, write `skill-solidly/resolved.json` (checkouts, packages, every param's binding and its source, context), and generate wrappers.
 
 ## Wrappers
 
@@ -124,12 +124,12 @@ name: review-round
 description: <yours, or the package skill's own>
 ---
 <!-- skill-solidly:generated begin -->
-Read skill-solidly/packages/skills/review-loop/skills/review-round/SKILL.md and follow it. This wrapper only binds its parameters.
-Package: review-loop, installed at skill-solidly/packages/skills/review-loop (paths the skill gives relative to its package start there).
+Read skill-solidly/packages/heyhoomin-skills/skills/review-loop/review-round/SKILL.md and follow it. This wrapper only binds its parameters.
+Package: review-loop, installed at skill-solidly/packages/heyhoomin-skills/skills/review-loop (paths the skill gives relative to its package start there).
 
 Bindings (resolved by skill-solidly; the skill refers to these by name):
 - round_cap: 3
-- claude_reviewer: skill-solidly/packages/skills/reviewer-claude/skills/reviewer
+- claude_reviewer: skill-solidly/packages/heyhoomin-skills/skills/reviewer-claude
 A bound skill reads its own bindings from skill-solidly/resolved.json (bindings → its package) when it runs.
 <!-- skill-solidly:generated end -->
 <!-- Notes for this repo go below this line; skill-solidly never changes them. -->
