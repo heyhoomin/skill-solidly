@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/skill-solidly-logo-dark.svg">
+    <img src="assets/skill-solidly-logo.svg" alt="skill-solidly logo: a skill cartridge sliding into an agent" width="112">
+  </picture>
+</p>
+
 # skill-solidly
 
 A package manager for agent skills that uses git itself as the package format.
