@@ -48,6 +48,32 @@ export function renderWrapper(root, resolved, entry, target) {
   return { frontmatter, block: lines.join('\n') };
 }
 
+/**
+ * A Claude Code wrapper that imports the shared one (`claude: import`), so
+ * the consumer block below it can hold instructions only Claude should get.
+ * The plain "read" line covers a Claude Code that does not expand @ in skills.
+ */
+export function renderImport(entry, fromDir, sharedDir) {
+  const shared = `${sharedDir}/${entry.as}/SKILL.md`;
+  const rel = relative(`${fromDir}/${entry.as}`, shared);
+  const frontmatter = { name: entry.as };
+  const block = [
+    BEGIN,
+    `@${rel}`,
+    '',
+    `The shared wrapper for this skill is ${shared}. If its text is not shown above, read it and follow it. Anything below the end marker applies to Claude Code only.`,
+    END,
+  ].join('\n');
+  return { frontmatter, block };
+}
+
+/** True when a wrapper's consumer block holds anything the consumer wrote. */
+export const hasConsumerNotes = (text) => {
+  if (!text.includes(END)) return false;
+  const notes = text.slice(text.indexOf(END) + END.length).trim();
+  return notes !== '' && notes !== CONSUMER_DEFAULT.trim();
+};
+
 /** Compose the full file, keeping an existing consumer block. */
 export function wrapperFile(existing, { frontmatter, block }) {
   let consumer = CONSUMER_DEFAULT;
@@ -68,12 +94,15 @@ export function plannedWrappers(root, graph) {
   const plan = new Map();
   const targets = graph.consumer.targets;
   const shared = targets.includes('codex') ? 'codex' : null;
+  // An existing file's consumer block is kept; never read one through a link.
+  const existingAt = (path) => {
+    const full = join(root, path);
+    return existsSync(full) && !lstatSync(dirname(full)).isSymbolicLink() ? readFileSync(full, 'utf8') : null;
+  };
   for (const entry of graph.surface) {
     const fileFor = (target) => {
       const path = `${TARGETS[target]}/${entry.as}/SKILL.md`;
-      const full = join(root, path);
-      const existing = existsSync(full) && !lstatSync(dirname(full)).isSymbolicLink() ? readFileSync(full, 'utf8') : null;
-      plan.set(path, { content: wrapperFile(existing, renderWrapper(root, graph.resolved, entry, target)) });
+      plan.set(path, { content: wrapperFile(existingAt(path), renderWrapper(root, graph.resolved, entry, target)) });
     };
     if (entry.invocation === 'explicit') {
       if (targets.includes('claude')) fileFor('claude');
@@ -83,7 +112,13 @@ export function plannedWrappers(root, graph) {
     for (const target of targets) {
       if (target === shared) continue;
       if (!shared) fileFor(target);
-      else plan.set(`${TARGETS[target]}/${entry.as}`, { link: linkTarget(TARGETS[target], TARGETS[shared], entry.as) });
+      else if (target === 'claude' && entry.claude === 'import') {
+        const path = `${TARGETS.claude}/${entry.as}/SKILL.md`;
+        const r = renderImport(entry, TARGETS.claude, TARGETS[shared]);
+        // Same name and description as the shared wrapper, so the menu reads the same.
+        r.frontmatter = renderWrapper(root, graph.resolved, entry, 'claude').frontmatter;
+        plan.set(path, { content: wrapperFile(existingAt(path), r) });
+      } else plan.set(`${TARGETS[target]}/${entry.as}`, { link: linkTarget(TARGETS[target], TARGETS[shared], entry.as) });
     }
   }
   return plan;

@@ -126,7 +126,18 @@ peers:                                # things the consumer must provide; checke
 
 ## Wrappers
 
-For each enabled skill, sync writes one `SKILL.md`, never a copy per agent. It goes in the cross-agent folder, `.agents/skills/<name>/`, which Codex and other agents read. Claude Code reads `.claude/skills/`, so there sync makes `<name>` a relative symlink to `../../.agents/skills/<name>`. The link is per skill, so skills you wrote yourself in `.claude/skills/` are left alone, and sync refuses to replace one. Two exceptions:
+For each enabled skill, sync writes one `SKILL.md`, never a copy per agent. It goes in the cross-agent folder, `.agents/skills/<name>/`, which Codex and other agents read. Claude Code reads `.claude/skills/`, and the `claude` key on an enable entry says how it gets the wrapper:
+
+- `claude: link` (the default): `.claude/skills/<name>` is a relative symlink to `../../.agents/skills/<name>`. Same file, nothing to keep in step.
+- `claude: import`: `.claude/skills/<name>/SKILL.md` is its own small file that imports the shared wrapper with `@../../../.agents/skills/<name>/SKILL.md` (with a plain "read this file" line too, in case a Claude Code version doesn't expand `@` in skills). Below its end marker you write instructions only Claude should get.
+
+```yaml
+enable:
+  - review-loop:review-round                               # one file, linked
+  - { skill: file-pr:file-pr, claude: import }             # Claude gets extra notes
+```
+
+Switching between the two is safe: sync never writes through a link, and it refuses to turn a file with Claude-only notes (or extra files) back into a link until you move them. Links are per skill, so skills you wrote yourself in `.claude/skills/` are left alone, and sync refuses to replace one. Two exceptions:
 
 - A skill enabled with `invocation: explicit` is Claude Code only (it is the target that can keep a skill off the model's own choices), so it is a real file in `.claude/skills/` and is not written to `.agents/skills/`.
 - With `targets: [claude]` alone, wrappers are real files in `.claude/skills/`.

@@ -170,6 +170,37 @@ describe('sync', () => {
     assert.deepEqual(check(dir), []);
   });
 
+  test('claude: import gives Claude its own wrapper that imports the shared one', () => {
+    const dir = consumerWith(baseManifest);
+    sync(dir, quiet);
+    const notes = '\nClaude only: prefer the gh CLI.\n';
+    const withImport = (extra) =>
+      writeFileSync(join(dir, 'skill-solidly.yml'), [...baseManifest.slice(0, -1), `  - { skill: loop:round${extra} }`, ''].join('\n'));
+
+    withImport(', claude: import');
+    sync(dir, quiet);
+    const shared = read(dir, '.agents/skills/round/SKILL.md');
+    const path = join(dir, '.claude/skills/round/SKILL.md');
+    assert.equal(lstatSync(join(dir, '.claude/skills/round')).isDirectory(), true);
+    assert.equal(read(dir, '.agents/skills/round/SKILL.md'), shared, 'the shared wrapper is untouched');
+    const w = readFileSync(path, 'utf8');
+    assert.match(w, /^---\nname: round\ndescription: round skill\n---/);
+    assert.match(w, /^@\.\.\/\.\.\/\.\.\/\.agents\/skills\/round\/SKILL\.md$/m);
+    assert.doesNotMatch(w, /Bindings/);
+    writeFileSync(path, w + notes);
+    sync(dir, quiet);
+    assert.match(readFileSync(path, 'utf8'), /Claude only: prefer the gh CLI\./);
+    assert.deepEqual(check(dir), []);
+
+    // Back to a link would drop the notes: refused until they move.
+    withImport('');
+    assert.throws(() => sync(dir, quiet), /has Claude-only notes or files; add "claude: import"/);
+    writeFileSync(path, w);
+    sync(dir, quiet);
+    assert.equal(lstatSync(join(dir, '.claude/skills/round')).isSymbolicLink(), true);
+    assert.deepEqual(check(dir), []);
+  });
+
   test('with only the claude target, wrappers are real files', () => {
     const dir = consumerWith(['targets: [claude]', ...baseManifest.filter((l) => !l.startsWith('targets:'))]);
     sync(dir, quiet);

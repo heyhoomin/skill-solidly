@@ -156,7 +156,10 @@ export function loadConsumer(root) {
  * An enabled skill: `alias:skill`, or an object that also shapes the agent's
  * surface: `as` (its name on the menu), `description` (what the model reads to
  * decide when to use it), `invocation` (auto, or explicit: only when called by
- * name), and `allow_part` (opt in to putting a building block on the menu).
+ * name), `allow_part` (opt in to putting a building block on the menu), and
+ * `claude` (how Claude Code gets the shared wrapper: `link`, a symlink to it, or
+ * `import`, its own file that imports it with @ and has room for Claude-only
+ * instructions).
  */
 function normalizeEnable(entry, i) {
   const e = typeof entry === 'string' ? { skill: entry } : entry ?? {};
@@ -164,6 +167,8 @@ function normalizeEnable(entry, i) {
   if (!m) throw new Error(`enable[${i}]: expected "alias:skill", got ${JSON.stringify(entry)}`);
   const invocation = e.invocation ?? 'auto';
   if (!['auto', 'explicit'].includes(invocation)) throw new Error(`enable ${e.skill}: invocation must be auto or explicit`);
+  const claude = e.claude ?? 'link';
+  if (!['link', 'import'].includes(claude)) throw new Error(`enable ${e.skill}: claude must be link or import`);
   if (e.as !== undefined && !/^[a-z0-9][a-z0-9-]*$/.test(e.as)) throw new Error(`enable ${e.skill}: "as" must be lowercase letters, digits and hyphens`);
   return {
     key: e.skill,
@@ -173,6 +178,7 @@ function normalizeEnable(entry, i) {
     description: e.description,
     invocation,
     allowPart: e.allow_part === true,
+    claude,
   };
 }
 

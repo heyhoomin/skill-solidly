@@ -1,10 +1,10 @@
 // The composer's commands: init, sync, sync --frozen, check.
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { git, gitlink, initSubmodules, submodulesUnder } from './git.mjs';
 import { loadConsumer, MANIFEST, PACKAGES_DIR, RESOLVED, skillsOf, STATE_DIR } from './manifest.mjs';
 import { resolveGraph } from './resolve.mjs';
-import { BEGIN, END, plannedWrappers } from './wrappers.mjs';
+import { BEGIN, END, hasConsumerNotes, plannedWrappers } from './wrappers.mjs';
 
 const readResolved = (root) =>
   existsSync(join(root, RESOLVED)) ? JSON.parse(readFileSync(join(root, RESOLVED), 'utf8')) : null;
@@ -29,8 +29,13 @@ function writeLink(root, path, target) {
     rmSync(full);
   } else if (existsSync(full)) {
     const skill = join(full, 'SKILL.md');
-    if (!existsSync(skill) || !readFileSync(skill, 'utf8').includes(BEGIN)) {
+    const text = existsSync(skill) ? readFileSync(skill, 'utf8') : '';
+    if (!text.includes(BEGIN)) {
       throw new Error(`${path} is a skill skill-solidly did not write; rename it or give the enabled skill another "as"`);
+    }
+    // Never drop what the consumer wrote: Claude-only notes or extra files.
+    if (hasConsumerNotes(text) || readdirSync(full).some((f) => f !== 'SKILL.md')) {
+      throw new Error(`${path} has Claude-only notes or files; add "claude: import" to its enable entry to keep them, or move them to ${join(dirname(path), target, 'SKILL.md')}`);
     }
     rmSync(full, { recursive: true, force: true });
   }
@@ -40,6 +45,8 @@ function writeLink(root, path, target) {
 
 function writeFile(root, path, content) {
   const full = join(root, path);
+  // A wrapper that was a link and is now its own file: drop the link, never write through it.
+  if (isLink(dirname(full))) rmSync(dirname(full));
   mkdirSync(dirname(full), { recursive: true });
   writeFileSync(full, content);
 }
@@ -54,7 +61,7 @@ export function init(root) {
       '# skill-solidly consumer manifest',
       'targets: [claude, codex]   # agents to write wrappers for',
       'dependencies: {}           # alias: owner/repo#ref',
-      'enable: []                 # alias:skill, or { skill, as, description, invocation: auto|explicit }',
+      'enable: []                 # alias:skill, or { skill, as, description, invocation: auto|explicit, claude: link|import }',
       'settings: {}               # values every package with a param of that name gets',
       'args: {}                   # alias: { param: value }',
       '',
@@ -74,7 +81,8 @@ export function sync(root, { prune = false, log = console.log } = {}) {
 
   // Wrappers sync wrote before but no longer plans are removed, if still ours.
   for (const old of previous?.wrappers ?? []) {
-    if (files.has(old)) continue;
+    // A file whose folder becomes a link is left to writeLink, which keeps notes safe.
+    if (files.has(old) || files.get(dirname(old))?.link) continue;
     const full = join(root, old);
     if (isLink(full)) {
       rmSync(full);
