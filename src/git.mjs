@@ -1,0 +1,96 @@
+// Thin wrappers around the git CLI. Everything the composer does to a repo
+// goes through here, so it is easy to see that sync only fetches and checks
+// out: no package code ever runs.
+import { execFileSync } from 'node:child_process';
+
+/** Map a GitHub owner/repo to a clone URL. Tests point this at local repos. */
+export function repoUrl(repo) {
+  const base = process.env.SKILL_SOLIDLY_GITHUB_BASE ?? 'https://github.com';
+  return `${base.replace(/\/$/, '')}/${repo}.git`;
+}
+
+function fileProtocolArgs(url) {
+  // git refuses file:// submodules unless allowed; only tests use them.
+  return url && url.startsWith('file://') ? ['-c', 'protocol.file.allow=always'] : [];
+}
+
+export function git(cwd, args, { url, allowFail = false } = {}) {
+  try {
+    return execFileSync('git', [...fileProtocolArgs(url), ...args], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  } catch (err) {
+    if (allowFail) return null;
+    const stderr = err.stderr?.toString().trim();
+    throw new Error(`git ${args.join(' ')} failed in ${cwd}${stderr ? `:\n${stderr}` : ''}`);
+  }
+}
+
+export const isSha = (ref) => /^[0-9a-f]{40}$/.test(ref);
+
+/** Resolve a branch, tag or SHA on a remote to a full commit SHA. */
+export function resolveRemoteRef(repo, ref) {
+  if (isSha(ref)) return ref;
+  const url = repoUrl(repo);
+  const out = git(process.cwd(), ['ls-remote', url, ref, `refs/tags/${ref}^{}`], { url });
+  const lines = out.split('\n').filter(Boolean).map((l) => l.split('\t'));
+  // Prefer a peeled tag (the commit), then an exact branch or tag match.
+  const peeled = lines.find(([, name]) => name === `refs/tags/${ref}^{}`);
+  const exact = lines.find(([, name]) => name === `refs/heads/${ref}` || name === `refs/tags/${ref}`);
+  const hit = peeled ?? exact ?? lines[0];
+  if (!hit) {
+    throw new Error(`${repo}: ref "${ref}" not found on ${url}`);
+  }
+  return hit[0];
+}
+
+/** The commit a submodule path is pinned to in the index, or null. */
+export function gitlink(root, path) {
+  const out = git(root, ['ls-files', '-s', '--', path], { allowFail: true });
+  if (!out) return null;
+  const [mode, sha] = out.split(/\s+/);
+  return mode === '160000' ? sha : null;
+}
+
+/** Make sure `path` is a submodule of `root` checked out at `sha`. */
+export function ensureSubmodule(root, path, repo, sha) {
+  const url = repoUrl(repo);
+  if (!gitlink(root, path)) {
+    git(root, ['submodule', 'add', '--force', '--depth', '1', url, path], { url });
+  }
+  const sub = `${root}/${path}`;
+  if (git(sub, ['rev-parse', 'HEAD'], { allowFail: true }) !== sha) {
+    git(sub, ['fetch', '--depth', '1', 'origin', sha], { url });
+    git(sub, ['checkout', '--quiet', '--detach', sha]);
+  }
+  git(root, ['add', path]);
+}
+
+/** Is `a` an ancestor of `b`? Fetches enough history in the submodule to tell. */
+export function isAncestor(subDir, repo, a, b) {
+  const url = repoUrl(repo);
+  // Packages are cloned shallow; the ancestry question needs their history
+  // (commits and trees only, no file contents).
+  git(subDir, ['fetch', '--filter=blob:none', '--unshallow', 'origin'], { url, allowFail: true });
+  git(subDir, ['fetch', '--filter=blob:none', 'origin', a, b], { url, allowFail: true });
+  return git(subDir, ['merge-base', '--is-ancestor', a, b], { allowFail: true }) !== null;
+}
+
+/** Initialize exactly these submodule paths at their recorded gitlinks. */
+export function initSubmodules(root, paths) {
+  if (paths.length === 0) return;
+  const urls = paths.map((p) => git(root, ['config', '-f', '.gitmodules', '--get', `submodule.${p}.url`], { allowFail: true }));
+  const url = urls.find((u) => u?.startsWith('file://'));
+  git(root, ['submodule', 'update', '--init', '--depth', '1', '--', ...paths], { url });
+}
+
+/** Submodule paths registered under a prefix. */
+export function submodulesUnder(root, prefix) {
+  const out = git(root, ['ls-files', '-s', '--', prefix], { allowFail: true }) ?? '';
+  return out
+    .split('\n')
+    .filter((l) => l.startsWith('160000'))
+    .map((l) => l.split('\t')[1]);
+}

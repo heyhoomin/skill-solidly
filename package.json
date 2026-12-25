@@ -1,0 +1,24 @@
+{
+  "name": "skill-solidly",
+  "version": "0.1.0",
+  "description": "A package manager for agent skills that uses git submodules as the package format: pinned, flat, referenced not copied, extended by wrapping.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "skill-solidly": "./bin/skill-solidly.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "registry"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "yaml": "^2.6.1"
+  }
+}
