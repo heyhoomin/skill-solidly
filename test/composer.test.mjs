@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, test } from 'node:test';
 import { check, sync, syncFrozen } from '../src/commands.mjs';
@@ -110,6 +110,21 @@ describe('sync', () => {
     const r = resolvedOf(dir);
     assert.deepEqual(r.bindings.loop.reviewer, { skill: 'skills/mine' });
     assert.equal(r.bindings.loop.round_cap, 3);
+    assert.deepEqual(check(dir), []);
+  });
+
+  test('works when .gitmodules is staged for deletion', () => {
+    const dir = consumerWith(baseManifest);
+    sync(dir, quiet);
+    sh(dir, 'add', '-A');
+    sh(dir, 'commit', '-q', '-m', 'sync');
+    sh(dir, 'submodule', 'deinit', '-q', '--all', '-f');
+    sh(dir, 'rm', '-q', '-r', '--cached', 'skill-solidly/packages');
+    sh(dir, 'rm', '-q', '--cached', '.gitmodules');
+    rmSync(join(dir, '.gitmodules'));
+    rmSync(join(dir, 'skill-solidly'), { recursive: true, force: true });
+    rmSync(join(dir, '.git', 'modules'), { recursive: true, force: true });
+    sync(dir, quiet);
     assert.deepEqual(check(dir), []);
   });
 

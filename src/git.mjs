@@ -2,6 +2,8 @@
 // goes through here, so it is easy to see that sync only fetches and checks
 // out: no package code ever runs.
 import { execFileSync } from 'node:child_process';
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 /** Map a GitHub owner/repo to a clone URL. Tests point this at local repos. */
 export function repoUrl(repo) {
@@ -58,6 +60,9 @@ export function gitlink(root, path) {
 export function ensureSubmodule(root, path, repo, sha) {
   const url = repoUrl(repo);
   if (!gitlink(root, path)) {
+    // `git submodule add` refuses to run when .gitmodules is tracked but
+    // missing from the working tree (e.g. staged for deletion); give it one.
+    if (!existsSync(join(root, '.gitmodules'))) writeFileSync(join(root, '.gitmodules'), '');
     git(root, ['submodule', 'add', '--force', '--depth', '1', url, path], { url });
   }
   const sub = `${root}/${path}`;
