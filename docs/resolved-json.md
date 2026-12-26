@@ -39,7 +39,7 @@ The current format is `"version": 1`. Fields may be added within a version; anyt
 | Field | Meaning |
 |---|---|
 | `checkouts` | One entry per repo: the pinned commit and the submodule path. `sync --frozen` initializes exactly these. |
-| `packages` | One entry per package, keyed by its manifest `name`: its repo, folder in the repo (`subdir`, absent for a repo's root package), install `path`, where its manifest came from (`package`, `registry`, `… + consumer extension`), the registry block used, and who asked for it. |
+| `packages` | One entry per package, keyed by its manifest `name`: its repo, folder in the repo (`subdir`, absent for a repo's root package), install `path`, where its manifest came from (`package`, `registry`, `… + consumer extension`), the registry block used, and who asked for it. A local package (one in the consumer's own tree) has `"local": true` and its `path`, and no `repo`, `subdir` or `sha`. |
 | `bindings` | Every param of every package, **defaults included**: a package never needs its own copy of its defaults. Values are plain JSON, `null` for an unset optional param, `{ "skill": path }` or `{ "file": path }` for references, lists for `list<…>`. Paths are relative to the repo root. |
 | `sources` | Where each binding came from: `consumer argument`, `shared setting` or `default`. |
 | `context` | Extra reading the consumer attached to a skill, keyed by the skill's folder, each with the condition for reading it. |

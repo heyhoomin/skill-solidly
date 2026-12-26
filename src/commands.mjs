@@ -1,10 +1,10 @@
 // The composer's commands: init, sync, sync --frozen, check.
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { git, gitlink, initSubmodules, submodulesUnder } from './git.mjs';
-import { loadConsumer, MANIFEST, PACKAGES_DIR, RESOLVED, skillsOf, STATE_DIR } from './manifest.mjs';
+import { loadConsumer, MANIFEST, PACKAGES_DIR, RESOLVED, skillsOf, STATE_DIR, TARGETS } from './manifest.mjs';
 import { resolveGraph } from './resolve.mjs';
-import { BEGIN, END, hasConsumerNotes, plannedWrappers } from './wrappers.mjs';
+import { BEGIN, END, hasConsumerNotes, plannedWrappers, sharedSkillsDir } from './wrappers.mjs';
 
 const readResolved = (root) =>
   existsSync(join(root, RESOLVED)) ? JSON.parse(readFileSync(join(root, RESOLVED), 'utf8')) : null;
@@ -24,6 +24,10 @@ const isLink = (full) => {
  */
 function writeLink(root, path, target) {
   const full = join(root, path);
+  // Through a linked parent folder the link could land on its own target.
+  if (resolve(realParent(full), target) === join(realParent(full), basename(full))) {
+    throw new Error(`${path} would be a link to itself (is ${dirname(path)} a link?)`);
+  }
   if (isLink(full)) {
     if (readlinkSync(full) === target) return;
     rmSync(full);
@@ -41,6 +45,15 @@ function writeLink(root, path, target) {
   }
   mkdirSync(dirname(full), { recursive: true });
   symlinkSync(target, full, 'dir');
+}
+
+/** The real location of a path's parent folder, following links. */
+function realParent(full) {
+  try {
+    return realpathSync(dirname(full));
+  } catch {
+    return dirname(full);
+  }
 }
 
 function writeFile(root, path, content) {
@@ -80,7 +93,11 @@ export function sync(root, { prune = false, log = console.log } = {}) {
   const files = plannedWrappers(root, graph);
 
   // Wrappers sync wrote before but no longer plans are removed, if still ours.
+  // With one shared skills folder, .claude/skills paths are that folder seen
+  // through the link: never remove through it.
+  const shared = sharedSkillsDir(root);
   for (const old of previous?.wrappers ?? []) {
+    if (shared && old.startsWith(`${TARGETS.claude}/`)) continue;
     // A file whose folder becomes a link is left to writeLink, which keeps notes safe.
     if (files.has(old) || files.get(dirname(old))?.link) continue;
     const full = join(root, old);

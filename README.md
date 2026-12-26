@@ -51,7 +51,7 @@ Add `skill-solidly/` to your linters' and formatters' ignore lists.
 
 ```yaml
 targets: [claude, codex]              # agents to write wrappers for
-dependencies:                         # alias: owner/repo[/package-dir]#ref (branch, tag or commit)
+dependencies:                         # alias: owner/repo[/package-dir]#ref (branch, tag or commit), or ./dir for a package in this repo
   file-pr: heyhoomin/skills/skills/file-pr#main
   review-loop: heyhoomin/skills/skills/review-loop#main
 enable:                               # the agent's surface: alias:skill, or an object
@@ -118,11 +118,20 @@ peers:                                # things the consumer must provide; checke
   | Form | In a consumer manifest | In a package manifest |
   |---|---|---|
   | `owner/repo[/path]#ref` | a repo, package, skill or file | the same |
-  | `./path`, `../path` | from the repo root | from the package's directory, within its repo (same commit) |
+  | `./path`, `../path` | from the repo root; as a dependency, a [local package](#local-packages) | from the package's directory, within its repo (same commit) |
   | `alias:skill` | a skill of a declared dependency | not allowed |
 
   Without a path, a skill reference to a repo means its root package's only skill.
 - **Peer kinds:** `agents-md-section` (a heading in AGENTS.md or CLAUDE.md), `file`.
+
+## Local packages
+
+A dependency can be a folder in your own repo: `dependencies: { pr-body: ./agent-skills/pr-body }`. The folder has a package manifest like any other, so your own skills get params, defaults that point at upstream skills, parts and wrappers, without a repo of their own.
+
+- **Nothing is checked out for it.** It is read from your working tree, at whatever commit you have checked out, and `resolved.json` records it as `{ "local": true, "path": … }` with no `repo` or `sha`.
+- **Its relative references stay in your repo**, from the package's folder: `../helper` is another local package or skill, `./template.md` a file beside it.
+- **Its remote references are fetched as usual**, so a local package that wraps an upstream skill names it as a param default (`default: "mattpocock/skills/skills/engineering/pr#<sha>"`), and that upstream is pinned once, with everything else.
+- Keep local packages outside the agents' skill folders, like any package: only the wrapper sync writes for an enabled skill goes on the menu.
 
 ## How resolution works
 
@@ -143,6 +152,8 @@ enable:
   - review-loop:review-round                               # one file, linked
   - { skill: file-pr:file-pr, claude: import }             # Claude gets extra notes
 ```
+
+**One shared folder.** If `.claude/skills` is itself a symlink to `.agents/skills` (one folder both agents read), sync writes each wrapper once, in `.agents/skills/<name>/`, and no per-skill link (inside the shared folder it would point at itself). Skills you wrote yourself in that folder are left alone. A skill enabled with `invocation: explicit` keeps Claude's `disable-model-invocation: true` in that one file, so Codex sees it as an ordinary skill; `claude: import` needs two folders and is refused.
 
 Switching between the two is safe: sync never writes through a link, and it refuses to turn a file with Claude-only notes (or extra files) back into a link until you move them. Links are per skill, so skills you wrote yourself in `.claude/skills/` are left alone, and sync refuses to replace one. Two exceptions:
 

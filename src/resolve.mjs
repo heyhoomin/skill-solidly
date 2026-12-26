@@ -53,6 +53,13 @@ export function effectiveParams(manifest, args, settings = {}) {
 
 const pkgKey = (repo, subdir) => `${repo}//${subdir}`;
 
+/**
+ * The consumer's own repo, as the "repo" of a local package: one declared in
+ * the consumer's own tree (`dependencies: { x: ./path }`). It has no checkout
+ * and no commit of its own: it is whatever the consumer has checked out.
+ */
+export const LOCAL = '(local)';
+
 /** A skill directory inside a package; `.` is the package's own directory. */
 export const under = (base, dir) => (!dir || dir === '.' ? base : `${base}/${dir.replace(/^\.\//, '')}`);
 
@@ -119,7 +126,11 @@ export function resolveGraph(root, { fetch = true, previous = null, log = () => 
 
     for (const [alias, ref] of Object.entries(consumer.dependencies)) {
       const r = parseRef(ref);
-      if (!r.repo) throw new Error(`dependency ${alias}: must be owner/repo[/dir]#ref, not ${ref}`);
+      if (r.local) {
+        wantPkg(LOCAL, localPath(r.local, `dependency ${alias}`), true, `(consumer) ${alias}`);
+        continue;
+      }
+      if (!r.repo) throw new Error(`dependency ${alias}: must be owner/repo[/dir]#ref or ./path, not ${ref}`);
       wantRepo(r.repo, r.ref, `(consumer) ${alias}`);
       wantPkg(r.repo, r.path, true, `(consumer) ${alias}`);
     }
@@ -137,7 +148,7 @@ export function resolveGraph(root, { fetch = true, previous = null, log = () => 
           wantRepo(r.repo, r.ref, `${name} (dependency ${alias})`);
           wantPkg(r.repo, r.path, true, `${name} (dependency ${alias})`);
         } else if (r.local) {
-          wantRepo(pkg.repo, checkouts.get(pkg.repo).sha, `${name} (dependency ${alias})`);
+          if (pkg.repo !== LOCAL) wantRepo(pkg.repo, checkouts.get(pkg.repo).sha, `${name} (dependency ${alias})`);
           wantPkg(pkg.repo, inRepo(pkg.subdir, r.local, `${name} dependency ${alias}`), true, `${name} (dependency ${alias})`);
         } else throw new Error(`${name}: dependency ${alias} must be a repo or relative reference`);
       }
@@ -152,7 +163,7 @@ export function resolveGraph(root, { fetch = true, previous = null, log = () => 
             wantPkg(r.repo, r.path, false, who);
           } else if (r.local && p.source === 'default') {
             // A package's own relative reference: same repo, same commit.
-            wantRepo(pkg.repo, checkouts.get(pkg.repo).sha, who);
+            if (pkg.repo !== LOCAL) wantRepo(pkg.repo, checkouts.get(pkg.repo).sha, who);
             wantPkg(pkg.repo, inRepo(pkg.subdir, r.local, who), false, who);
           }
           // Consumer-local paths and alias:skill references need nothing fetched.
@@ -188,6 +199,20 @@ export function resolveGraph(root, { fetch = true, previous = null, log = () => 
     // Find the wanted packages inside the checkouts.
     const next = new Map();
     for (const w of pkgWants) {
+      if (w.repo === LOCAL) {
+        // A local package is read from the consumer's own tree, every pass.
+        const subdir = w.exact ? w.path : owningLocal(root, w.path);
+        if (subdir === null) continue; // a plain file or skill, owned by no package
+        const key = pkgKey(LOCAL, subdir);
+        w.key = key;
+        if (next.has(key)) continue;
+        if (!existsSync(join(root, subdir, MANIFEST))) {
+          throw new Error(`${w.requester}: ./${subdir} has no ${MANIFEST}`);
+        }
+        const { manifest, source } = loadPackageManifest(join(root, subdir), LOCAL, subdir, {});
+        next.set(key, { key, repo: LOCAL, subdir, path: subdir, sha: null, manifest, source: `local ${source}`, version: null });
+        continue;
+      }
       if (!checkouts.has(w.repo)) continue;
       const subdir = owningSubdir(w.repo, w.path, w.exact);
       const key = pkgKey(w.repo, subdir);
@@ -219,12 +244,33 @@ export function resolveGraph(root, { fetch = true, previous = null, log = () => 
     for (const [k, v] of next) packages.set(k, v);
     for (const [alias, ref] of Object.entries(consumer.dependencies)) {
       const r = parseRef(ref);
-      aliasToKey[alias] = pkgKey(r.repo, r.path);
+      aliasToKey[alias] = r.local ? pkgKey(LOCAL, localPath(r.local)) : pkgKey(r.repo, r.path);
     }
 
     if (!changed) return finish(root, consumer, checkouts, packages, repoWants, pkgWants, aliasToKey, dirs);
   }
   throw new Error(`resolution did not settle after ${MAX_PASSES} passes`);
+}
+
+/** A consumer-relative path, normalized, that stays inside the repo. */
+function localPath(rel, what = rel) {
+  const p = inRepo('', rel, what);
+  if (p === '') throw new Error(`${what}: the repo root is the consumer, not a package`);
+  return p;
+}
+
+/**
+ * The local package owning `path`: the nearest directory with a manifest,
+ * stopping below the root (the root's skill-solidly.yml is the consumer's),
+ * or null when none owns it.
+ */
+function owningLocal(root, path) {
+  let p = path;
+  while (p) {
+    if (existsSync(join(root, p, MANIFEST))) return p;
+    p = posix.dirname(p) === '.' ? '' : posix.dirname(p);
+  }
+  return null;
 }
 
 function argsFor(consumer, pkg, aliasToKey) {
@@ -274,8 +320,10 @@ function finish(root, consumer, checkouts, packages, repoWants, pkgWants, aliasT
       return s.path;
     }
     if (r.local) {
-      if (source === 'default') return `${checkouts.get(owner.repo).dir}/${inRepo(owner.subdir, r.local, what)}`.replace(/\/$/, '');
-      return r.local.replace(/^\.\//, '');
+      if (source !== 'default') return r.local.replace(/^\.\//, '');
+      // A package's own relative default: inside its repo (for a local package, the consumer's).
+      const inside = inRepo(owner.subdir, r.local, what);
+      return owner.repo === LOCAL ? inside : `${checkouts.get(owner.repo).dir}/${inside}`.replace(/\/$/, '');
     }
     const checkout = checkouts.get(r.repo);
     if (r.path) return `${checkout.dir}/${r.path}`;
@@ -362,6 +410,15 @@ function finish(root, consumer, checkouts, packages, repoWants, pkgWants, aliasT
 
   const out = {};
   for (const pkg of packages.values()) {
+    if (pkg.repo === LOCAL) {
+      out[pkg.manifest.name] = {
+        local: true,
+        path: pkg.path,
+        manifest: pkg.source,
+        requestedBy: [...new Set(pkgWants.filter((w) => w.key === pkg.key).map((w) => w.requester))],
+      };
+      continue;
+    }
     out[pkg.manifest.name] = {
       repo: pkg.repo,
       ...(pkg.subdir ? { subdir: pkg.subdir } : {}),
