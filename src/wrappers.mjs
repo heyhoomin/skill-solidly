@@ -3,8 +3,8 @@
 // invocation); everything else stays a building block the agent never sees.
 // Each wrapper has a generated block (rewritten by sync) and a consumer block
 // below it that the composer never touches.
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import YAML from 'yaml';
 import { RESOLVED, skillFrontmatter, TARGETS } from './manifest.mjs';
 
@@ -82,6 +82,25 @@ export function wrapperFile(existing, { frontmatter, block }) {
 }
 
 /**
+ * True when the consumer's `.claude/skills` is itself a symlink to its
+ * `.agents/skills` (one folder that both agents read). Then every wrapper is
+ * one file in that folder and no per-skill link is written: a link inside the
+ * shared folder would point at itself. Read from the link, so it holds before
+ * `.agents/skills` exists.
+ */
+export function sharedSkillsDir(root) {
+  const claude = join(root, TARGETS.claude);
+  const codex = join(root, TARGETS.codex);
+  try {
+    if (lstatSync(claude).isSymbolicLink() && resolve(dirname(claude), readlinkSync(claude)) === resolve(codex)) return true;
+    // A link higher up (.claude -> .agents) makes them one folder too.
+    return realpathSync(claude) === realpathSync(codex);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Every wrapper sync should write: path -> { content } for a real file, or
  * { link } for a symlink. One file per skill, never a copy: when both targets
  * are on, the wrapper lives in the cross-agent folder (.agents/skills) and
@@ -89,11 +108,29 @@ export function wrapperFile(existing, { frontmatter, block }) {
  * with `invocation: explicit` only exists for Claude Code (the one target that
  * can keep a skill off the model's own choices, with disable-model-invocation),
  * so it is a real file in .claude/skills and is not written for Codex.
+ *
+ * When .claude/skills is a link to .agents/skills (sharedSkillsDir), each
+ * wrapper is one file there, written once. An explicit-invocation skill gets
+ * Claude's frontmatter (disable-model-invocation) in that shared file, so
+ * Codex sees it too, as a skill it may use on its own; `claude: import` needs
+ * two folders and is refused.
  */
 export function plannedWrappers(root, graph) {
   const plan = new Map();
   const targets = graph.consumer.targets;
   const shared = targets.includes('codex') ? 'codex' : null;
+  if (shared && targets.includes('claude') && sharedSkillsDir(root)) {
+    for (const entry of graph.surface) {
+      if (entry.claude === 'import') {
+        throw new Error(`enable ${entry.key}: claude: import needs its own .claude/skills folder, but .claude/skills is a link to .agents/skills`);
+      }
+      const path = `${TARGETS[shared]}/${entry.as}/SKILL.md`;
+      const existing = existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : null;
+      // Claude's frontmatter, so an explicit skill keeps disable-model-invocation.
+      plan.set(path, { content: wrapperFile(existing, renderWrapper(root, graph.resolved, entry, 'claude')) });
+    }
+    return plan;
+  }
   // An existing file's consumer block is kept; never read one through a link.
   const existingAt = (path) => {
     const full = join(root, path);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, test } from 'node:test';
 import { bindings, check, packagePath, sync, syncFrozen } from '../src/commands.mjs';
@@ -576,6 +576,71 @@ describe('version conflicts', () => {
     sync(dir, quiet);
     assert.equal(resolvedOf(dir).packages.shared.sha, right);
   });
+
+  test('check notices a manifest that asks for a commit other than the recorded one', () => {
+    const v1 = gh.commit('up/shared', {
+      'README.md': 'v1',
+      'skills/s/SKILL.md': skill('s'),
+      'skill-solidly.yml': 'name: shared\nexports:\n  s: skills/s\n',
+    });
+    const v2 = gh.commit('up/shared', { 'README.md': 'v2' });
+    const manifest = (ref) => `dependencies:\n  shared: up/shared#${ref}\nenable:\n  - shared:s\n`;
+    const dir = gh.consumer({ 'skill-solidly.yml': manifest(v1) });
+    sync(dir, quiet);
+    assert.deepEqual(resolvedOf(dir).checkouts['up/shared'].requested, [v1]);
+    assert.deepEqual(check(dir), []);
+    // A bump of the SHA that skipped sync: gitlink, resolved.json and wrappers all still agree.
+    writeFileSync(join(dir, 'skill-solidly.yml'), manifest(v2));
+    assert.match(check(dir).join('\n'), /up\/shared: the manifests now ask for .* was resolved for/);
+    // So does a pin added since, and a ref changed to a branch.
+    writeFileSync(join(dir, 'skill-solidly.yml'), `${manifest(v1)}pins:\n  up/shared: ${v2}\n`);
+    assert.match(check(dir).join('\n'), /pins: /);
+    writeFileSync(join(dir, 'skill-solidly.yml'), manifest('main'));
+    assert.match(check(dir).join('\n'), /ask for main/);
+    // Synced again, it passes.
+    sync(dir, quiet);
+    assert.deepEqual(check(dir), []);
+    // A resolved.json from before `requested` was recorded asks for a sync.
+    const r = resolvedOf(dir);
+    delete r.checkouts['up/shared'].requested;
+    writeFileSync(join(dir, 'skill-solidly/resolved.json'), JSON.stringify(r, null, 2));
+    assert.match(check(dir).join('\n'), /doesn't record what it was asked for/);
+  });
+
+  test('check notices one of two requests moving to a descendant of the recorded commit', () => {
+    const v1 = gh.commit('up/two', {
+      'a/skill-solidly.yml': 'name: a\nexports:\n  a: s\n',
+      'a/s/SKILL.md': skill('a'),
+      'b/skill-solidly.yml': 'name: b\nexports:\n  b: s\n',
+      'b/s/SKILL.md': skill('b'),
+    });
+    const v2 = gh.commit('up/two', { 'README.md': 'v2' });
+    const manifest = (a, b) => `dependencies:\n  a: up/two/a#${a}\n  b: up/two/b#${b}\nenable:\n  - a:a\n  - b:b\n`;
+    const dir = gh.consumer({ 'skill-solidly.yml': manifest(v1, v1) });
+    sync(dir, quiet);
+    assert.equal(resolvedOf(dir).checkouts['up/two'].sha, v1);
+    // b still asks for the recorded v1, but sync would now choose v2 (the ancestor rule).
+    writeFileSync(join(dir, 'skill-solidly.yml'), manifest(v2, v1));
+    assert.match(check(dir).join('\n'), /up\/two: the manifests now ask for/);
+    sync(dir, quiet);
+    assert.equal(resolvedOf(dir).checkouts['up/two'].sha, v2);
+    assert.deepEqual(check(dir), []);
+  });
+
+  test('check passes a commit a dependency asked for, newer than the consumer asks', () => {
+    const old = gh.commit('up/shared', {
+      'skill-solidly.yml': 'name: shared\nexports:\n  s: skills/s\n',
+      'skills/s/SKILL.md': skill('s'),
+    });
+    const newer = gh.commit('up/shared', { 'README.md': 'v2' });
+    gh.commit('pk/a', { 'skills/a/SKILL.md': skill('a'), 'skill-solidly.yml': lib('a', `up/shared#${newer}`) });
+    const dir = gh.consumer({
+      'skill-solidly.yml': `dependencies:\n  shared: up/shared#${old}\n  a: pk/a#main\nenable:\n  - shared:s\n`,
+    });
+    sync(dir, quiet);
+    assert.equal(resolvedOf(dir).checkouts['up/shared'].sha, newer);
+    assert.deepEqual(check(dir), []);
+  });
 });
 
 describe('check', () => {
@@ -631,5 +696,134 @@ describe('sync --frozen', () => {
     syncFrozen(clone, quiet);
     assert.equal(existsSync(join(clone, 'skill-solidly/packages/up-finder/skills/find/SKILL.md')), true);
     assert.deepEqual(check(clone), []);
+  });
+});
+
+describe('one shared skills folder (.claude/skills -> .agents/skills)', () => {
+  beforeEach(setupChain);
+
+  const claudeDir = (dir) => mkdirSync(join(dir, '.claude'), { recursive: true });
+
+  test('writes each wrapper once, in the shared folder, and leaves hand-made skills alone', () => {
+    const dir = consumerWith(baseManifest, { '.agents/skills/mine/SKILL.md': skill('mine') });
+    claudeDir(dir);
+    symlinkSync('../.agents/skills', join(dir, '.claude/skills'));
+    sync(dir, quiet);
+    assert.equal(lstatSync(join(dir, '.agents/skills/round')).isDirectory(), true);
+    assert.match(read(dir, '.agents/skills/round/SKILL.md'), /Read skill-solidly\/packages\/pk-loop\/skills\/round\/SKILL\.md/);
+    assert.equal(read(dir, '.agents/skills/mine/SKILL.md'), skill('mine'));
+    assert.deepEqual(resolvedOf(dir).wrappers, ['.agents/skills/round/SKILL.md']);
+    assert.deepEqual(check(dir), []);
+  });
+
+  test('an explicit skill keeps disable-model-invocation in the shared file; claude: import is refused', () => {
+    const manifest = [...baseManifest.slice(0, -1), '  - { skill: loop:round, invocation: explicit }'];
+    const dir = consumerWith(manifest);
+    claudeDir(dir);
+    symlinkSync('../.agents/skills', join(dir, '.claude/skills'));
+    sync(dir, quiet);
+    assert.match(read(dir, '.agents/skills/round/SKILL.md'), /disable-model-invocation: true/);
+    assert.deepEqual(check(dir), []);
+
+    writeFileSync(join(dir, 'skill-solidly.yml'), [...baseManifest.slice(0, -1), '  - { skill: loop:round, claude: import }', ''].join('\n'));
+    assert.throws(() => sync(dir, quiet), /claude: import needs its own \.claude\/skills folder/);
+  });
+
+  test('moving from per-skill links to one linked folder keeps the wrapper', () => {
+    const dir = consumerWith(baseManifest);
+    sync(dir, quiet);
+    assert.equal(lstatSync(join(dir, '.claude/skills/round')).isSymbolicLink(), true);
+    rmSync(join(dir, '.claude/skills'), { recursive: true });
+    symlinkSync('../.agents/skills', join(dir, '.claude/skills'));
+    sync(dir, quiet);
+    assert.equal(lstatSync(join(dir, '.agents/skills/round')).isDirectory(), true);
+    assert.match(read(dir, '.agents/skills/round/SKILL.md'), /Read skill-solidly/);
+    assert.deepEqual(check(dir), []);
+  });
+
+});
+
+describe('local packages (in the consumer repo)', () => {
+  beforeEach(setupChain);
+
+  const localManifest = [
+    'targets: [claude, codex]',
+    'dependencies:',
+    '  body: ./agent-skills/pr-body',
+    'enable:',
+    '  - body:pr-body',
+  ];
+  const localFiles = {
+    'agent-skills/pr-body/SKILL.md': skill('pr-body', 'Write the body with the skill bound to `upstream`.'),
+    'agent-skills/pr-body/template.md': '# Template\n',
+    'agent-skills/pr-body/skill-solidly.yml': [
+      'name: pr-body',
+      'exports:',
+      '  pr-body: .',
+      'params:',
+      `  upstream: { type: skill, default: "up/finder/skills/find#${'FINDER'}" }`,
+      '  template: { type: file, default: "./template.md" }',
+      '  helper: { type: skill, default: "../helper" }',
+      'dependencies:',
+      '  helper: ../helper',
+      '',
+    ].join('\n'),
+    'agent-skills/helper/SKILL.md': skill('helper'),
+    'agent-skills/helper/skill-solidly.yml': 'name: helper\nparts:\n  helper: .\nparams:\n  tone: { type: string, default: plain }\n',
+  };
+  const filesWith = (sha) =>
+    Object.fromEntries(Object.entries(localFiles).map(([k, v]) => [k, v.replace('FINDER', sha)]));
+
+  test('a ./path dependency is a package in the consumer tree: no checkout, relative refs stay in the repo', () => {
+    const dir = consumerWith(localManifest, filesWith(finderSha));
+    sync(dir, quiet);
+    // Only the remote default is fetched; the local packages are read in place.
+    assert.deepEqual(submodules(dir), ['skill-solidly/packages/up-finder']);
+    const r = resolvedOf(dir);
+    assert.deepEqual(r.packages['pr-body'], {
+      local: true,
+      path: 'agent-skills/pr-body',
+      manifest: 'local package',
+      requestedBy: ['(consumer) body', 'pr-body.template (default)'],
+    });
+    assert.equal(r.packages.helper.path, 'agent-skills/helper');
+    assert.deepEqual(r.bindings['pr-body'], {
+      upstream: { skill: 'skill-solidly/packages/up-finder/skills/find' },
+      template: { file: 'agent-skills/pr-body/template.md' },
+      helper: { skill: 'agent-skills/helper' },
+    });
+    assert.deepEqual(r.bindings.helper, { tone: 'plain' });
+    const w = read(dir, '.agents/skills/pr-body/SKILL.md');
+    assert.match(w, /Read agent-skills\/pr-body\/SKILL\.md and follow it/);
+    assert.match(w, /- upstream: skill-solidly\/packages\/up-finder\/skills\/find/);
+    assert.deepEqual(check(dir), []);
+  });
+
+  test('a consumer argument still replaces a local package default', () => {
+    const dir = consumerWith(
+      [...localManifest, 'args:', '  body:', '    upstream: ./agent-skills/helper'],
+      filesWith(finderSha),
+    );
+    sync(dir, quiet);
+    assert.deepEqual(submodules(dir), []);
+    assert.deepEqual(resolvedOf(dir).bindings['pr-body'].upstream, { skill: 'agent-skills/helper' });
+    assert.deepEqual(check(dir), []);
+  });
+
+  test('a local dependency needs its manifest, and may not leave the repo', () => {
+    const dir = consumerWith(['targets: [claude]', 'dependencies:', '  x: ./nowhere'], {});
+    assert.throws(() => sync(dir, quiet), /\.\/nowhere has no skill-solidly\.yml/);
+    writeFileSync(join(dir, 'skill-solidly.yml'), 'targets: [claude]\ndependencies:\n  x: ../outside\n');
+    assert.throws(() => sync(dir, quiet), /leaves its repo/);
+  });
+
+  test('check notices a local package whose manifest changed', () => {
+    const dir = consumerWith(localManifest, filesWith(finderSha));
+    sync(dir, quiet);
+    writeFileSync(
+      join(dir, 'agent-skills/helper/skill-solidly.yml'),
+      'name: helper\nparts:\n  helper: .\nparams:\n  tone: { type: string, default: warm }\n',
+    );
+    assert.match(check(dir).join('\n'), /bindings in skill-solidly\/resolved\.json are stale/);
   });
 });
