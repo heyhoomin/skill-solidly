@@ -576,6 +576,30 @@ describe('version conflicts', () => {
     sync(dir, quiet);
     assert.equal(resolvedOf(dir).packages.shared.sha, right);
   });
+
+  test('check notices a manifest that asks for a commit other than the recorded one', () => {
+    const v1 = gh.commit('up/shared', {
+      'README.md': 'v1',
+      'skills/s/SKILL.md': skill('s'),
+      'skill-solidly.yml': 'name: shared\nexports:\n  s: skills/s\n',
+    });
+    const v2 = gh.commit('up/shared', { 'README.md': 'v2' });
+    const manifest = (ref) => `dependencies:\n  shared: up/shared#${ref}\nenable:\n  - shared:s\n`;
+    const dir = gh.consumer({ 'skill-solidly.yml': manifest(v1) });
+    sync(dir, quiet);
+    assert.deepEqual(check(dir), []);
+    // A bump of the SHA that skipped sync: gitlink, resolved.json and wrappers all still agree.
+    writeFileSync(join(dir, 'skill-solidly.yml'), manifest(v2));
+    assert.match(check(dir).join('\n'), /up\/shared is recorded at .*ask for another commit[\s\S]*shared wants/);
+    // A pin overrides the requests, and is checked the same way.
+    writeFileSync(join(dir, 'skill-solidly.yml'), `${manifest(v1)}pins:\n  up/shared: ${v2}\n`);
+    assert.match(check(dir).join('\n'), /pins wants/);
+    writeFileSync(join(dir, 'skill-solidly.yml'), `${manifest(v1)}pins:\n  up/shared: ${v1}\n`);
+    assert.deepEqual(check(dir), []);
+    // A branch ref resolves to the recorded commit offline: nothing to compare.
+    writeFileSync(join(dir, 'skill-solidly.yml'), manifest('main'));
+    assert.deepEqual(check(dir), []);
+  });
 });
 
 describe('check', () => {

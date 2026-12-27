@@ -217,6 +217,7 @@ versions:
 ## What `check` verifies
 
 - every checkout's gitlink matches `resolved.json`, and no submodule under `skill-solidly/packages/` is unexplained;
+- every recorded commit is still one the manifests ask for: the pin, or a requested SHA (a SHA bumped in `skill-solidly.yml` without `sync` fails here, because `check` resolves offline from the recorded commits);
 - bindings, their sources, context and the package set still follow from the manifests;
 - every bound skill, export and part has its `SKILL.md`, and every context file exists;
 - every peer is satisfied;
