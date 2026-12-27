@@ -4,9 +4,9 @@ import { bindings, check, init, packagePath, sync, syncFrozen } from '../src/com
 const usage = `skill-solidly <command>
 
   init              write a starter skill-solidly.yml
-  sync [--prune]    resolve, fetch packages as sibling submodules, write wrappers
+  sync [--prune]    resolve, fetch packages as sibling submodules, write wrappers and vendored workflows
   sync --frozen     fetch exactly the recorded gitlinks (CI, session hooks)
-  check             fail if gitlinks, manifests, resolved.json or wrappers disagree
+  check             fail if gitlinks, manifests, resolved.json, wrappers or vendored workflows disagree
   bindings <pkg> [param]   print a package's bindings (or one) as JSON
   path <pkg>        print where a package is installed`;
 

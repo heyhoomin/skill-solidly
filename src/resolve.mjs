@@ -416,6 +416,17 @@ function finish(root, consumer, checkouts, packages, repoWants, pkgWants, aliasT
       return { file, when: e.when };
     });
   }
+  // Vendored workflows: output file -> the package's template it is rendered from.
+  const workflows = {};
+  for (const [key, file] of Object.entries(consumer.workflows)) {
+    const [alias, name] = key.split(':');
+    const pkg = pkgOfAlias(alias);
+    if (!pkg) errors.push(`workflows ${key}: no dependency named "${alias}"`);
+    else if (!Object.hasOwn(pkg.manifest.workflows, name)) {
+      const has = Object.keys(pkg.manifest.workflows);
+      errors.push(`workflows ${key}: ${pkg.manifest.name} has no workflow "${name}" (it has ${has.length ? has.join(', ') : 'none'})`);
+    } else workflows[file] = { package: pkg.manifest.name, workflow: name, template: under(pkg.path, pkg.manifest.workflows[name]) };
+  }
   if (errors.length) throw new Error(errors.join('\n'));
 
   const out = {};
@@ -460,6 +471,7 @@ function finish(root, consumer, checkouts, packages, repoWants, pkgWants, aliasT
       bindings,
       sources,
       context,
+      workflows: Object.fromEntries(Object.entries(workflows).sort(([a], [b]) => a.localeCompare(b))),
       dirs: Object.fromEntries([...dirs].filter(([repo]) => checkouts.has(repo))),
     },
   };
