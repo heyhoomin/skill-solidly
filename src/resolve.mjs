@@ -180,7 +180,6 @@ export function resolveGraph(root, { fetch = true, previous = null, log = () => 
       }
     }
     for (const [repo, list] of repoWants) {
-      if (!fetch && recorded.has(repo)) staleRecord(repo, list, consumer.pins[repo], recorded.get(repo));
       const sha = fetch || !recorded.has(repo)
         ? choose(root, repo, list, consumer, dirFor(repo), fetch)
         : recorded.get(repo);
@@ -280,20 +279,13 @@ function argsFor(consumer, pkg, aliasToKey) {
 }
 
 /**
- * Without fetching, the recorded commit is used, so a manifest that now asks
- * for another commit would go unnoticed. `choose` always returns the pin or one
- * of the requested commits, so a recorded commit that is neither is stale. A
- * branch or tag ref resolves to the recorded commit offline, so it can't be.
+ * What a repo was asked for: every literal ref, and the consumer's pin. `sync`
+ * records it with the checkout, so an offline `check` can tell that the
+ * manifests changed what they ask for, which the recorded commit can't show.
  */
-function staleRecord(repo, list, pin, recordedSha) {
-  const wanted = pin ? (isSha(pin) ? [pin] : [recordedSha]) : [...new Set(list.map((r) => r.sha))];
-  if (wanted.includes(recordedSha)) return;
-  const who = pin
-    ? `  pins wants ${pin.slice(0, 12)}`
-    : list.map((r) => `  ${r.requester} wants ${r.ref.slice(0, 12)}`).join('\n');
-  throw new Error(
-    `${repo} is recorded at ${recordedSha.slice(0, 12)}, but the manifests ask for another commit:\n${who}\nRun "skill-solidly sync" and commit the result.`,
-  );
+export function requestedOf(wants, pin) {
+  const refs = [...new Set(wants.map((w) => w.ref))].sort();
+  return pin ? [...refs, `pins: ${pin}`] : refs;
 }
 
 function choose(root, repo, list, consumer, dir, fetch) {
@@ -449,7 +441,12 @@ function finish(root, consumer, checkouts, packages, repoWants, pkgWants, aliasT
   }
   const checkoutsOut = {};
   for (const c of checkouts.values()) {
-    checkoutsOut[c.repo] = { sha: c.sha, path: c.dir, requestedBy: [...new Set(repoWants.get(c.repo).map((w) => w.requester))] };
+    checkoutsOut[c.repo] = {
+      sha: c.sha,
+      path: c.dir,
+      requested: requestedOf(repoWants.get(c.repo), consumer.pins[c.repo]),
+      requestedBy: [...new Set(repoWants.get(c.repo).map((w) => w.requester))],
+    };
   }
   return {
     consumer,

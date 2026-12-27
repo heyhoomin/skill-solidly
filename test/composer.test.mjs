@@ -587,17 +587,58 @@ describe('version conflicts', () => {
     const manifest = (ref) => `dependencies:\n  shared: up/shared#${ref}\nenable:\n  - shared:s\n`;
     const dir = gh.consumer({ 'skill-solidly.yml': manifest(v1) });
     sync(dir, quiet);
+    assert.deepEqual(resolvedOf(dir).checkouts['up/shared'].requested, [v1]);
     assert.deepEqual(check(dir), []);
     // A bump of the SHA that skipped sync: gitlink, resolved.json and wrappers all still agree.
     writeFileSync(join(dir, 'skill-solidly.yml'), manifest(v2));
-    assert.match(check(dir).join('\n'), /up\/shared is recorded at .*ask for another commit[\s\S]*shared wants/);
-    // A pin overrides the requests, and is checked the same way.
+    assert.match(check(dir).join('\n'), /up\/shared: the manifests now ask for .* was resolved for/);
+    // So does a pin added since, and a ref changed to a branch.
     writeFileSync(join(dir, 'skill-solidly.yml'), `${manifest(v1)}pins:\n  up/shared: ${v2}\n`);
-    assert.match(check(dir).join('\n'), /pins wants/);
-    writeFileSync(join(dir, 'skill-solidly.yml'), `${manifest(v1)}pins:\n  up/shared: ${v1}\n`);
-    assert.deepEqual(check(dir), []);
-    // A branch ref resolves to the recorded commit offline: nothing to compare.
+    assert.match(check(dir).join('\n'), /pins: /);
     writeFileSync(join(dir, 'skill-solidly.yml'), manifest('main'));
+    assert.match(check(dir).join('\n'), /ask for main/);
+    // Synced again, it passes.
+    sync(dir, quiet);
+    assert.deepEqual(check(dir), []);
+    // A resolved.json from before `requested` was recorded asks for a sync.
+    const r = resolvedOf(dir);
+    delete r.checkouts['up/shared'].requested;
+    writeFileSync(join(dir, 'skill-solidly/resolved.json'), JSON.stringify(r, null, 2));
+    assert.match(check(dir).join('\n'), /doesn't record what it was asked for/);
+  });
+
+  test('check notices one of two requests moving to a descendant of the recorded commit', () => {
+    const v1 = gh.commit('up/two', {
+      'a/skill-solidly.yml': 'name: a\nexports:\n  a: s\n',
+      'a/s/SKILL.md': skill('a'),
+      'b/skill-solidly.yml': 'name: b\nexports:\n  b: s\n',
+      'b/s/SKILL.md': skill('b'),
+    });
+    const v2 = gh.commit('up/two', { 'README.md': 'v2' });
+    const manifest = (a, b) => `dependencies:\n  a: up/two/a#${a}\n  b: up/two/b#${b}\nenable:\n  - a:a\n  - b:b\n`;
+    const dir = gh.consumer({ 'skill-solidly.yml': manifest(v1, v1) });
+    sync(dir, quiet);
+    assert.equal(resolvedOf(dir).checkouts['up/two'].sha, v1);
+    // b still asks for the recorded v1, but sync would now choose v2 (the ancestor rule).
+    writeFileSync(join(dir, 'skill-solidly.yml'), manifest(v2, v1));
+    assert.match(check(dir).join('\n'), /up\/two: the manifests now ask for/);
+    sync(dir, quiet);
+    assert.equal(resolvedOf(dir).checkouts['up/two'].sha, v2);
+    assert.deepEqual(check(dir), []);
+  });
+
+  test('check passes a commit a dependency asked for, newer than the consumer asks', () => {
+    const old = gh.commit('up/shared', {
+      'skill-solidly.yml': 'name: shared\nexports:\n  s: skills/s\n',
+      'skills/s/SKILL.md': skill('s'),
+    });
+    const newer = gh.commit('up/shared', { 'README.md': 'v2' });
+    gh.commit('pk/a', { 'skills/a/SKILL.md': skill('a'), 'skill-solidly.yml': lib('a', `up/shared#${newer}`) });
+    const dir = gh.consumer({
+      'skill-solidly.yml': `dependencies:\n  shared: up/shared#${old}\n  a: pk/a#main\nenable:\n  - shared:s\n`,
+    });
+    sync(dir, quiet);
+    assert.equal(resolvedOf(dir).checkouts['up/shared'].sha, newer);
     assert.deepEqual(check(dir), []);
   });
 });

@@ -197,6 +197,15 @@ export function check(root) {
   ) {
     problems.push(`bindings in ${RESOLVED} are stale; run "skill-solidly sync"`);
   }
+  // `check` resolves from the recorded commits, so a manifest asking for
+  // another commit shows only in what each repo was asked for.
+  for (const [repo, c] of Object.entries(fresh.checkouts)) {
+    const was = resolved.checkouts?.[repo]?.requested;
+    if (!was) problems.push(`${repo}: ${RESOLVED} doesn't record what it was asked for (an older skill-solidly wrote it); run "skill-solidly sync"`);
+    else if (JSON.stringify(was) !== JSON.stringify(c.requested)) {
+      problems.push(`${repo}: the manifests now ask for ${c.requested.join(', ')}, but ${c.sha.slice(0, 12)} was resolved for ${was.join(', ')}; run "skill-solidly sync"`);
+    }
+  }
   const freshNames = Object.keys(fresh.packages).sort().join(',');
   if (freshNames !== Object.keys(resolved.packages).sort().join(',')) {
     problems.push(`package set differs from the manifests (${freshNames}); run "skill-solidly sync"`);
