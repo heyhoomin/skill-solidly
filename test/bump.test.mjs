@@ -281,7 +281,7 @@ describe('bump', () => {
 
   test('a changelog that is a directory, or missing, is named as such and not diffed', () => {
     gh.commit('pk/tool', {
-      'docs/a.md': 'a1\n',
+      'docs/a.md': 'first-line-marker\n',
       'skill-solidly.yml': toolManifest('tool', ['changelog: docs']),
       'more/skills/m/SKILL.md': skill('m'),
       'more/skill-solidly.yml': 'name: more\nexports:\n  m: skills/m\nchangelog: NEWS.md\n',
@@ -289,7 +289,7 @@ describe('bump', () => {
     const start = sh(join(gh.tmp, 'work', 'pk', 'tool'), 'rev-parse', 'HEAD');
     const dir = gh.consumer({ 'skill-solidly.yml': consumerManifest(start, [`  more: pk/tool/more#${start}`]) });
     sync(dir, quiet);
-    gh.commit('pk/tool', { 'docs/a.md': 'a2\n', 'docs/b.md': 'secret-ish\n' });
+    gh.commit('pk/tool', { 'docs/a.md': 'second-line-marker\n', 'docs/b.md': 'secret-ish\n' });
     const lines = [];
     const r = bump(dir, 'tool', undefined, { log: (l) => lines.push(l) });
     const [more, tool] = r.repos[0].changelogs;
@@ -298,7 +298,8 @@ describe('bump', () => {
     const out = lines.join('\n');
     assert.match(out, /tool's changelog \(docs\): is a directory, not a file: not shown/);
     assert.match(out, /more's changelog \(more\/NEWS\.md\): not found at either commit/);
-    assert.doesNotMatch(out, /secret-ish|a2/);
+    // Markers no commit hash can contain (a hash is hex; an earlier `a2` matched one about one run in ten).
+    assert.doesNotMatch(out, /secret-ish|first-line-marker|second-line-marker/);
   });
 
   test('a changelog diff past the default 1 MiB buffer is shown; one past the limit is unavailable', () => {
