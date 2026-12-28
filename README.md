@@ -54,6 +54,12 @@ Or in GitHub Actions, with the CLI then on `PATH` for later steps:
     check: true                 # default
 ```
 
+To move one dependency to a newer commit and see what that changed:
+
+```sh
+skill-solidly bump <alias> [ref]  # rewrite its ref in skill-solidly.yml, sync, print the commits and workflow changes
+```
+
 For scripts and CI steps: `skill-solidly bindings <package> [param]` prints a package's bindings as JSON (a skill or file binding prints as its path), and `skill-solidly path <package>` prints where it's installed. Packages don't need the CLI at run time, though: [`docs/resolved-json.md`](docs/resolved-json.md) documents the file they can read directly.
 
 Add `skill-solidly/` to your linters' and formatters' ignore lists.
@@ -156,6 +162,29 @@ A dependency can be a folder in your own repo: `dependencies: { pr-body: ./agent
 2. For each package, follow its `dependencies` and, for each skill or file param, the consumer's argument or setting if given, otherwise the default. A replaced default is never fetched.
 3. One commit per repo. When two packages want the same repo at different commits: a `pins` entry wins; otherwise, if one commit is an ancestor of the other, the newer one wins; otherwise sync stops and asks for a pin.
 4. Check out each repo once at `skill-solidly/packages/<owner>-<repo>`, find the packages in it, write `skill-solidly/resolved.json` (checkouts, packages, every param's binding and its source, context), and generate wrappers.
+
+## Bumping a dependency
+
+`skill-solidly bump <alias> [ref]` moves one dependency of `skill-solidly.yml`, runs `sync`, and prints what moved:
+
+```text
+bump review-loop, file-pr (heyhoomin/skills) to 3f1c0a9e5b21: head of main, the repo's default branch
+  heyhoomin/skills: 2b713189c717 -> 3f1c0a9e5b21
+    2b713189c717..3f1c0a9e5b21: 2 commit(s)
+      3f1c0a9 Let the reviewer job take a model input
+      9e04b12 Fix a typo in review-round
+  vendored workflows changed:
+    .github/workflows/review-loop-claude-review.yml: +3 -1
+```
+
+- **Which commit.** With `ref` (a branch, tag or full commit), the dependency names that from now on. Without it, a dependency on a branch or tag keeps naming it and moves to its newest commit. A dependency pinned by commit moves to the head of the repo's default branch, and is written as that commit, so it stays pinned: pinning by commit is a choice to move only when asked, and `bump` is the asking. Bump to a release branch or tag by naming it.
+- **Only the ref changes.** The file's comments, quoting and layout are kept: `bump` replaces the ref inside that one value and nothing else.
+- **One checkout, one commit.** Every dependency in `skill-solidly.yml` on the same repo at the same ref (two packages of one monorepo, say) moves with it.
+- **`sync` still decides.** The usual [resolution](#how-resolution-works) runs, so a dependency on a branch elsewhere in the graph can move too; the report lists every repo whose commit changed, with the commit range (`<old>..<new>`) read from the checkout's history. A repo settled by a `pins` entry can't be bumped this way: change the pin.
+- **Workflows.** Each vendored workflow whose rendered file changed is listed with its lines added and removed (its generated header, which names the commit, aside).
+- **Errors.** A [local package](#local-packages) has no pin and can't be bumped. A ref that isn't on the remote (a commit too) is refused before anything is written, and so is a `skill-solidly.yml` that is a symlink. If `sync` fails, `skill-solidly.yml` is put back; run `skill-solidly sync --prune` to settle the checkouts (and drop any package the failed sync registered). If the history needed for a commit range can't be fetched, the report says the list is unavailable; the bump itself has still happened.
+
+`bump` only fetches, checks out, reads history and writes files, like `sync`: no package code runs.
 
 ## Vendored workflows
 

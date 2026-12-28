@@ -73,6 +73,7 @@ export function plannedWorkflows(root, resolved) {
     if (!existsSync(full)) throw new Error(`workflows ${w.package}:${w.workflow}: its template ${w.template} does not exist`);
     const body = renderTemplate(readFileSync(full, 'utf8'), resolved, `${w.package}'s workflow ${w.workflow}`);
     const header = [
+      // Two lines: workflowBody below drops exactly these.
       `${WORKFLOW_HEADER} from ${w.package}'s workflow "${w.workflow}" (${sourceOf(resolved, w)}).`,
       '# Don\'t edit this file: change skill-solidly.yml (or the package) and run "skill-solidly sync".',
       '',
@@ -85,3 +86,8 @@ export function plannedWorkflows(root, resolved) {
 /** True when a file at <path> is one sync wrote (safe to replace or remove). */
 export const isGeneratedWorkflow = (root, path) =>
   existsSync(join(root, path)) && readFileSync(join(root, path), 'utf8').startsWith(WORKFLOW_HEADER);
+
+/** A rendered workflow without the generated header sync puts on top (which names the commit, so moves on every bump). */
+export function workflowBody(text) {
+  return text.startsWith(WORKFLOW_HEADER) ? text.split('\n').slice(2).join('\n') : text;
+}
