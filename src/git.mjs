@@ -156,11 +156,23 @@ export function remoteHasCommit(repo, sha) {
 }
 
 /**
+ * What <path> is at a commit of a checkout: 'blob', 'tree' or 'commit' (a
+ * gitlink), or null when it isn't there. Reads only trees, so it needs no
+ * file contents.
+ */
+export function objectType(subDir, sha, path) {
+  const out = git(subDir, ['ls-tree', '--full-tree', sha, '--', path], { allowFail: true });
+  return out ? out.split(/\s+/)[1] : null;
+}
+
+/**
  * One file's diff between two commits of a checkout (`git diff <from> <to> --
  * <path>`), with no external diff driver or text conversion. Fetches the
- * blobs it needs on demand from the checkout's own remote.
+ * blobs it needs on demand from the checkout's own remote. null when git
+ * can't produce it (say the blobs can't be fetched): bump calls this after
+ * the update is done, so it reports, never throws.
  */
 export function fileDiff(subDir, repo, from, to, path) {
   const url = repoUrl(repo);
-  return git(subDir, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', from, to, '--', path], { url }) ?? '';
+  return git(subDir, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', from, to, '--', path], { url, allowFail: true });
 }

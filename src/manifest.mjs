@@ -74,7 +74,7 @@ export function normalizePackage(raw, fallbackName) {
       errors.push(`workflow ${name}: ${JSON.stringify(file)} is not a .yml file inside the package`);
     }
   }
-  if (pkg.changelog !== null && (typeof pkg.changelog !== 'string' || !/^(\.\/)?[\w.-]+(\/[\w.-]+)*$/.test(pkg.changelog) || pkg.changelog.split('/').some((p) => p === '..' || p === '.git'))) {
+  if (pkg.changelog !== null && (typeof pkg.changelog !== 'string' || !/^(\.\/)?[\w.-]+(\/[\w.-]+)*$/.test(pkg.changelog) || pkg.changelog.replace(/^\.\//, '').split('/').some((p) => p === '.' || p === '..' || p === '.git'))) {
     errors.push(`changelog: ${JSON.stringify(pkg.changelog)} is not a file inside the package`);
   }
   if (errors.length) throw new Error(`${pkg.name}: ${errors.join('; ')}`);

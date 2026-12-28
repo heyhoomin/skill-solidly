@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, test } from 'node:test';
-import { bump, formatReport } from '../src/bump.mjs';
-import { commitRange } from '../src/git.mjs';
+import { bump, formatReport, lineStat } from '../src/bump.mjs';
+import { commitRange, fileDiff } from '../src/git.mjs';
 import { check, sync } from '../src/commands.mjs';
 import { fakeGithub, sh, skill } from './helpers.mjs';
 
@@ -164,7 +164,7 @@ describe('bump', () => {
   });
 
   test('a changelog path must stay inside its package', () => {
-    for (const bad of ['../CHANGELOG.md', '/etc/passwd', 'a/../../x.md', 'docs/', '.git/config']) {
+    for (const bad of ['../CHANGELOG.md', '/etc/passwd', 'a/../../x.md', 'docs/', '.git/config', '.', './.', 'docs/.']) {
       gh.commit('pk/tool', { 'skill-solidly.yml': toolManifest('tool', [`changelog: ${JSON.stringify(bad)}`]) });
       const dir = gh.consumer({ 'skill-solidly.yml': consumerManifest('main') });
       assert.throws(() => sync(dir, quiet), /changelog: .* is not a file inside the package/, bad);
@@ -262,5 +262,76 @@ describe('bump', () => {
     const out = formatReport({ repo: 'pk/tool', aliases: ['tool'], ref: c, why: 'as given', repos: [{ repo: 'pk/tool', from: a, to: c, ...range }], workflows: [], headerOnly: [] });
     assert.ok(out.includes('    commit list unavailable: couldn\'t fetch the full history of pk/tool'));
     assert.ok(!out.some((l) => /commit\(s\)|drops/.test(l)));
+  });
+
+  test('a changelog diff git cannot read is reported as unavailable, not an error after the update', () => {
+    const c1 = gh.commit('pk/tool', { 'CHANGELOG.md': 'one\n' });
+    const c2 = gh.commit('pk/tool', { 'CHANGELOG.md': 'two\n' });
+    // A blob-less clone, like the history commitRange fetches; then the remote goes away.
+    const sub = join(gh.tmp, 'blobless');
+    sh(gh.tmp, '-C', join(gh.base, 'pk', 'tool.git'), 'config', 'uploadpack.allowFilter', 'true');
+    sh(gh.tmp, 'clone', '-q', '--filter=blob:none', '--no-checkout', `file://${gh.base}/pk/tool.git`, sub);
+    renameSync(join(gh.base, 'pk', 'tool.git'), join(gh.base, 'pk', 'gone.git'));
+    assert.equal(fileDiff(sub, 'pk/tool', c1, c2, 'CHANGELOG.md'), null);
+
+    const repos = [{ repo: 'pk/tool', from: c1, to: c2, added: ['x'], dropped: [], changelogs: [{ package: 'tool', path: 'CHANGELOG.md', diff: null }] }];
+    const out = formatReport({ repo: 'pk/tool', aliases: ['tool'], ref: c2, why: 'as given', repos, workflows: [], headerOnly: [] });
+    assert.ok(out.includes("    tool's changelog (CHANGELOG.md): diff unavailable (git couldn't read it)"));
+  });
+
+  test('a changelog that is a directory, or missing, is named as such and not diffed', () => {
+    gh.commit('pk/tool', {
+      'docs/a.md': 'a1\n',
+      'skill-solidly.yml': toolManifest('tool', ['changelog: docs']),
+      'more/skills/m/SKILL.md': skill('m'),
+      'more/skill-solidly.yml': 'name: more\nexports:\n  m: skills/m\nchangelog: NEWS.md\n',
+    });
+    const start = sh(join(gh.tmp, 'work', 'pk', 'tool'), 'rev-parse', 'HEAD');
+    const dir = gh.consumer({ 'skill-solidly.yml': consumerManifest(start, [`  more: pk/tool/more#${start}`]) });
+    sync(dir, quiet);
+    gh.commit('pk/tool', { 'docs/a.md': 'a2\n', 'docs/b.md': 'secret-ish\n' });
+    const lines = [];
+    const r = bump(dir, 'tool', undefined, { log: (l) => lines.push(l) });
+    const [more, tool] = r.repos[0].changelogs;
+    assert.equal(tool.problem, 'is a directory, not a file: not shown');
+    assert.equal(more.problem, 'not found at either commit');
+    const out = lines.join('\n');
+    assert.match(out, /tool's changelog \(docs\): is a directory, not a file: not shown/);
+    assert.match(out, /more's changelog \(more\/NEWS\.md\): not found at either commit/);
+    assert.doesNotMatch(out, /secret-ish|a2/);
+  });
+
+  test('a changelog diff too large for the output buffer is unavailable, and the bump still reports', () => {
+    gh.commit('pk/tool', { 'CHANGELOG.md': 'start\n', 'skill-solidly.yml': toolManifest('tool', ['changelog: CHANGELOG.md']) });
+    const start = sh(join(gh.tmp, 'work', 'pk', 'tool'), 'rev-parse', 'HEAD');
+    const dir = gh.consumer({ 'skill-solidly.yml': consumerManifest(start) });
+    sync(dir, quiet);
+    const big = `${'x'.repeat(99)}\n`.repeat(13000); // about 1.3 MB of diff
+    const to = gh.commit('pk/tool', { 'CHANGELOG.md': big });
+    const lines = [];
+    const r = bump(dir, 'tool', undefined, { log: (l) => lines.push(l) });
+    assert.equal(resolvedOf(dir).checkouts['pk/tool'].sha, to);
+    assert.equal(r.repos[0].changelogs[0].diff, null);
+    assert.match(lines.join('\n'), /tool's changelog \(CHANGELOG\.md\): diff unavailable/);
+  });
+
+  test('a tag with + or @ in its name can be bumped to', () => {
+    const dir = gh.consumer({ 'skill-solidly.yml': consumerManifest(v1) });
+    sync(dir, quiet);
+    const v2 = gh.commit('pk/tool', { 'NOTES.md': 'v2' }, { tag: 'v2.0.0+build.1' });
+    bump(dir, 'tool', 'v2.0.0+build.1', quiet);
+    assert.equal(read(dir, 'skill-solidly.yml'), consumerManifest('v2.0.0+build.1'));
+    assert.equal(resolvedOf(dir).checkouts['pk/tool'].sha, v2);
+    const v3 = gh.commit('pk/tool', { 'NOTES.md': 'v3' }, { tag: 'release@next' });
+    bump(dir, 'tool', 'release@next', quiet);
+    assert.equal(resolvedOf(dir).checkouts['pk/tool'].sha, v3);
+    for (const bad of ['-x', '.hidden', 'a b', 'a#b', 'a:b', '@{-1}']) assert.throws(() => bump(dir, 'tool', bad, quiet), /bad ref/, bad);
+  });
+
+  test('line counts: a final newline ends the last line, it does not add one', () => {
+    assert.deepEqual(lineStat('', 'one\n'), { added: 1, removed: 0 });
+    assert.deepEqual(lineStat('a\nb\nc\n', ''), { added: 0, removed: 3 });
+    assert.deepEqual(lineStat('a\n\nb\n', 'a\n\nb\nc\n'), { added: 1, removed: 0 }); // a real blank line stays a line
+    assert.deepEqual(lineStat('a', 'a\n'), { added: 0, removed: 0 });
   });
 });
