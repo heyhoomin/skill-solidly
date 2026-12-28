@@ -273,9 +273,20 @@ function owningLocal(root, path) {
   return null;
 }
 
-function argsFor(consumer, pkg, aliasToKey) {
+/**
+ * Which `args` entry a package reads: its consumer alias's, else its name's.
+ * One place, so the arguments a package gets and the check that every entry
+ * reaches a package agree.
+ */
+function argsKeyFor(consumer, pkg, aliasToKey) {
   const alias = Object.keys(aliasToKey).find((a) => aliasToKey[a] === pkg.key);
-  return (alias && consumer.args[alias]) ?? consumer.args[pkg.manifest.name];
+  if (alias && Object.hasOwn(consumer.args, alias)) return alias;
+  return Object.hasOwn(consumer.args, pkg.manifest.name) ? pkg.manifest.name : null;
+}
+
+function argsFor(consumer, pkg, aliasToKey) {
+  const key = argsKeyFor(consumer, pkg, aliasToKey);
+  return key === null ? undefined : consumer.args[key];
 }
 
 /**
@@ -401,6 +412,9 @@ function finish(root, consumer, checkouts, packages, repoWants, pkgWants, aliasT
     if (!declared.has(name)) errors.push(`setting "${name}": no package has a param by that name`);
   }
 
+  // Every argument reaches a param: one no package reads would silently do nothing.
+  errors.push(...unusedArgs(consumer, packages, aliasToKey, pkgOfAlias));
+
   // Context: extra reading for a skill, keyed by the skill's directory.
   const context = {};
   for (const [key, entries] of Object.entries(consumer.context)) {
@@ -475,6 +489,42 @@ function finish(root, consumer, checkouts, packages, repoWants, pkgWants, aliasT
       dirs: Object.fromEntries([...dirs].filter(([repo]) => checkouts.has(repo))),
     },
   };
+}
+
+/** Errors for `args` entries no package reads, and arguments for params a package doesn't declare. */
+function unusedArgs(consumer, packages, aliasToKey, pkgOfAlias) {
+  const errors = [];
+  const readers = new Map(); // args key -> packages that read it
+  for (const pkg of packages.values()) {
+    const key = argsKeyFor(consumer, pkg, aliasToKey);
+    if (key !== null) readers.set(key, [...(readers.get(key) ?? []), pkg]);
+  }
+  for (const [key, given] of Object.entries(consumer.args)) {
+    const pkgs = readers.get(key) ?? [];
+    if (pkgs.length === 0) {
+      const named = pkgOfAlias(key);
+      const via = named && argsKeyFor(consumer, named, aliasToKey);
+      if (named && via) errors.push(`args ${key}: ${named.manifest.name} reads its arguments from args ${via}; move these there`);
+      else {
+        const known = [...new Set([...Object.keys(aliasToKey), ...[...packages.values()].map((p) => p.manifest.name)])].sort();
+        errors.push(`args ${key}: no dependency or package named "${key}" (known: ${known.join(', ') || 'none'})`);
+      }
+      continue;
+    }
+    if (given === null) continue; // an empty entry (`loop:` with nothing under it)
+    if (typeof given !== 'object' || Array.isArray(given)) {
+      errors.push(`args ${key}: expected a map of param: value, got ${JSON.stringify(given)}`);
+      continue;
+    }
+    for (const pkg of pkgs) {
+      const declared = Object.keys(pkg.manifest.params);
+      for (const param of Object.keys(given)) {
+        if (Object.hasOwn(pkg.manifest.params, param)) continue;
+        errors.push(`args ${key}.${param}: ${pkg.manifest.name} has no param "${param}" (it declares ${declared.length ? declared.join(', ') : 'none'})`);
+      }
+    }
+  }
+  return errors;
 }
 
 function checkValue(type, value) {
