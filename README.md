@@ -17,6 +17,19 @@ A package manager for agent skills that uses git itself as the package format.
 
 Status: proof of concept.
 
+## Install
+
+skill-solidly is a Node CLI (Node 20 or later) on npm. Your repo needs no `package.json`: run it with your package manager's one-off runner, pinned to a version, so everyone on the project runs the same one.
+
+| Package manager | Run without installing | Or install globally |
+|---|---|---|
+| pnpm | `pnpm dlx skill-solidly@0.1.0 sync` | `pnpm add -g skill-solidly@0.1.0` |
+| npm | `npx skill-solidly@0.1.0 sync` | `npm install -g skill-solidly@0.1.0` |
+| yarn | `yarn dlx skill-solidly@0.1.0 sync` | |
+| bun | `bunx skill-solidly@0.1.0 sync` | `bun add -g skill-solidly@0.1.0` |
+
+Pin the version in session hooks and CI. A global install keeps whatever version each machine last installed, and `check` will flag files written by another version. Each release is published from this repo's `release.yml` with npm provenance, so the version on npm traces back to its commit here.
+
 ## Quick start
 
 ```sh
@@ -253,6 +266,10 @@ versions:
 ## This repo's own PRs
 
 skill-solidly uses itself: the root [`skill-solidly.yml`](skill-solidly.yml) pins [heyhoomin/skills](https://github.com/heyhoomin/skills)' `file-pr` and `review-loop`, so this repo's PRs go through that review loop, with its Claude reviewer job vendored to `.github/workflows/review-loop-claude-review.yml`. The pin moves in its own PR, which shows the job's diff.
+
+## Releasing
+
+`npm version <patch|minor|major>` bumps `package.json` and tags `vX.Y.Z`; `git push --follow-tags` runs `.github/workflows/release.yml`, which installs and tests with pnpm, then publishes that version with trusted publishing (no npm token stored) and provenance. The publish step alone uses the npm CLI: npm documents trusted publishing for its own CLI only. The tag must match `package.json`'s version.
 
 ## Tests
 

@@ -1,0 +1,46 @@
+name: Release
+
+# Publishes skill-solidly to npm when a version tag is pushed:
+#   npm version <patch|minor|major>  # bumps package.json and tags vX.Y.Z
+#   git push --follow-tags
+# Trusted publishing (OIDC): npmjs.com accepts this workflow, by its file
+# name, for the skill-solidly package, so no npm token is stored anywhere,
+# and npm attaches a provenance attestation tying the version to this commit.
+# Trusted publishing needs npm 11.5.1+ on Node 22.14+, and the npm CLI itself
+# (not pnpm) for the publish.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # the OIDC token npm exchanges for a one-time publish credential
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The tag matches package.json
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME doesn't match package.json version $version"; exit 1
+          fi
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      # No dependency cache in a release build.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: npm install -g "npm@^11.5.1" # trusted publishing needs 11.5.1 or later
+      - run: npm publish --access public
