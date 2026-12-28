@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { bump } from '../src/bump.mjs';
 import { bindings, check, init, packagePath, sync, syncFrozen } from '../src/commands.mjs';
 
 const usage = `skill-solidly <command>
@@ -6,6 +7,7 @@ const usage = `skill-solidly <command>
   init              write a starter skill-solidly.yml
   sync [--prune]    resolve, fetch packages as sibling submodules, write wrappers and vendored workflows
   sync --frozen     fetch exactly the recorded gitlinks (CI, session hooks)
+  bump <alias> [ref]   move one dependency to a newer commit (or [ref]), sync, and show what changed
   check             fail if gitlinks, manifests, resolved.json, wrappers or vendored workflows disagree
   bindings <pkg> [param]   print a package's bindings (or one) as JSON
   path <pkg>        print where a package is installed`;
@@ -15,6 +17,7 @@ const root = process.cwd();
 try {
   if (command === 'init') console.log(init(root));
   else if (command === 'sync' && flags.includes('--frozen')) syncFrozen(root);
+  else if (command === 'bump' && flags[0] && flags.length <= 2) bump(root, flags[0], flags[1]);
   else if (command === 'sync') sync(root, { prune: flags.includes('--prune') });
   else if (command === 'bindings' && flags[0]) {
     const value = bindings(root, flags[0], flags[1]);

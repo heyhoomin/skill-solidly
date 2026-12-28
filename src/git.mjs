@@ -99,3 +99,27 @@ export function submodulesUnder(root, prefix) {
     .filter((l) => l.startsWith('160000'))
     .map((l) => l.split('\t')[1]);
 }
+
+/** A remote's default branch and its head commit. */
+export function remoteHead(repo) {
+  const url = repoUrl(repo);
+  const out = git(process.cwd(), ['ls-remote', '--symref', url, 'HEAD'], { url });
+  const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(out)?.[1];
+  const sha = /^([0-9a-f]{40})\tHEAD$/m.exec(out)?.[1];
+  if (!branch || !sha) throw new Error(`${repo}: can't tell the default branch of ${url}`);
+  return { branch, sha };
+}
+
+/**
+ * The commits between two commits of a checkout: `added` are in `to` but not
+ * `from` (`from..to`), `dropped` the reverse (non-empty when `to` isn't a
+ * descendant). Fetches the history it needs: commits and trees, no file contents.
+ */
+export function commitRange(subDir, repo, from, to) {
+  const url = repoUrl(repo);
+  git(subDir, ['fetch', '--filter=blob:none', '--unshallow', 'origin'], { url, allowFail: true });
+  git(subDir, ['fetch', '--filter=blob:none', 'origin', from, to], { url, allowFail: true });
+  const log = (range) =>
+    (git(subDir, ['log', '--no-decorate', '--format=%h %s', range]) || '').split('\n').filter(Boolean);
+  return { added: log(`${from}..${to}`), dropped: log(`${to}..${from}`) };
+}
