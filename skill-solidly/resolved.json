@@ -117,7 +117,8 @@
       "round_cap": 5,
       "reviewers": [
         "claude",
-        "codex"
+        "codex",
+        "coderabbit"
       ],
       "first_round_only": [
         "coderabbit"
@@ -155,7 +156,7 @@
       "base_branch": "default",
       "issue_tracker": "default",
       "round_cap": "default",
-      "reviewers": "default",
+      "reviewers": "consumer argument",
       "first_round_only": "default",
       "defer_nits_from_round": "default",
       "claude_reviewer": "default",

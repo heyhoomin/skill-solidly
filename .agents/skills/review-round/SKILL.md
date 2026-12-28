@@ -20,7 +20,7 @@ Bindings (resolved by skill-solidly; the skill refers to these by name):
 - base_branch: main
 - issue_tracker: none
 - round_cap: 5
-- reviewers: claude, codex
+- reviewers: claude, codex, coderabbit
 - first_round_only: coderabbit
 - defer_nits_from_round: 3
 - claude_reviewer: skill-solidly/packages/heyhoomin-skills/skills/reviewer-claude
