@@ -185,7 +185,7 @@ bump review-loop, file-pr (heyhoomin/skills) to 3f1c0a9e5b21: head of main, the 
 - **`sync` still decides.** The usual [resolution](#how-resolution-works) runs, so a dependency on a branch elsewhere in the graph can move too; the report lists every repo whose commit changed, with the commit range (`<old>..<new>`) read from the checkout's history. A repo settled by a `pins` entry can't be bumped this way: change the pin.
 - **Changelogs.** For each package in a moved repo whose manifest declares a [`changelog`](#package-manifest), the report includes that file's diff between the two commits, or says it's unchanged.
 - **Workflows.** Each vendored workflow whose rendered file changed is listed with its lines added and removed (its generated header, which names the commit, aside).
-- **Errors.** A [local package](#local-packages) has no pin and can't be bumped. If `sync` fails, `skill-solidly.yml` is put back; run `skill-solidly sync` to settle the checkouts.
+- **Errors.** A [local package](#local-packages) has no pin and can't be bumped. A ref that isn't on the remote (a commit too) is refused before anything is written, and so is a `skill-solidly.yml` that is a symlink. If `sync` fails, `skill-solidly.yml` is put back; run `skill-solidly sync --prune` to settle the checkouts (and drop any package the failed sync registered). If the history needed for a commit range can't be fetched, the report says the list is unavailable; the bump itself has still happened.
 
 `bump` only fetches, checks out, reads history and writes files, like `sync`: no package code runs.
 

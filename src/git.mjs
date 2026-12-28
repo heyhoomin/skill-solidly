@@ -2,7 +2,8 @@
 // goes through here, so it is easy to see that sync only fetches and checks
 // out: no package code ever runs.
 import { execFileSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /** Map a GitHub owner/repo to a clone URL. Tests point this at local repos. */
@@ -114,14 +115,44 @@ export function remoteHead(repo) {
  * The commits between two commits of a checkout: `added` are in `to` but not
  * `from` (`from..to`), `dropped` the reverse (non-empty when `to` isn't a
  * descendant). Fetches the history it needs: commits and trees, no file contents.
+ * When that history can't be had (a fetch failed, the checkout is still
+ * shallow, a commit is missing), returns `{ unavailable: <why> }` instead of
+ * lists git would compute from a cut-off history.
  */
 export function commitRange(subDir, repo, from, to) {
   const url = repoUrl(repo);
-  git(subDir, ['fetch', '--filter=blob:none', '--unshallow', 'origin'], { url, allowFail: true });
-  git(subDir, ['fetch', '--filter=blob:none', 'origin', from, to], { url, allowFail: true });
-  const log = (range) =>
-    (git(subDir, ['log', '--no-decorate', '--format=%h %s', range]) || '').split('\n').filter(Boolean);
-  return { added: log(`${from}..${to}`), dropped: log(`${to}..${from}`) };
+  if (git(subDir, ['rev-parse', '--is-shallow-repository'], { allowFail: true }) === 'true') {
+    git(subDir, ['fetch', '--filter=blob:none', '--unshallow', 'origin'], { url, allowFail: true });
+  }
+  const has = (sha) => git(subDir, ['cat-file', '-e', `${sha}^{commit}`], { allowFail: true }) !== null;
+  const missing = [from, to].filter((sha) => !has(sha));
+  if (missing.length) git(subDir, ['fetch', '--filter=blob:none', 'origin', ...missing], { url, allowFail: true });
+  if (git(subDir, ['rev-parse', '--is-shallow-repository'], { allowFail: true }) !== 'false') {
+    return { added: [], dropped: [], unavailable: `couldn't fetch the full history of ${repo}` };
+  }
+  const gone = [from, to].filter((sha) => !has(sha));
+  if (gone.length) return { added: [], dropped: [], unavailable: `${gone.map((s) => s.slice(0, 12)).join(', ')} not found in ${repo}` };
+  const log = (range) => git(subDir, ['log', '--no-decorate', '--format=%h %s', range], { allowFail: true });
+  const added = log(`${from}..${to}`);
+  const dropped = log(`${to}..${from}`);
+  if (added === null || dropped === null) return { added: [], dropped: [], unavailable: `git log failed in ${repo}` };
+  const lines = (out) => out.split('\n').filter(Boolean);
+  return { added: lines(added), dropped: lines(dropped) };
+}
+
+/**
+ * Does the remote have this commit? ls-remote lists only refs, so fetch the
+ * commit alone (no history, no files) into a scratch repo and see.
+ */
+export function remoteHasCommit(repo, sha) {
+  const url = repoUrl(repo);
+  const dir = mkdtempSync(join(tmpdir(), 'skill-solidly-commit-'));
+  try {
+    git(dir, ['init', '-q', '--bare']);
+    return git(dir, ['fetch', '-q', '--depth', '1', '--filter=blob:none', url, sha], { url, allowFail: true }) !== null;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /**
