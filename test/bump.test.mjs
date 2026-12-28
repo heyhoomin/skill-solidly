@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, test } from 'node:test';
-import { bump } from '../src/bump.mjs';
+import { bump, formatReport } from '../src/bump.mjs';
+import { commitRange } from '../src/git.mjs';
 import { check, sync } from '../src/commands.mjs';
 import { fakeGithub, sh, skill } from './helpers.mjs';
 
@@ -135,5 +137,97 @@ describe('bump', () => {
     assert.throws(() => bump(dir, 'tool', 'no-such-branch', quiet), /ref "no-such-branch" not found/);
     writeFileSync(join(dir, 'skill-solidly.yml'), `${consumerManifest(v1)}pins:\n  pk/tool: ${v1}\n`);
     assert.throws(() => bump(dir, 'tool', undefined, quiet), /pk\/tool is settled by pins/);
+  });
+
+  test('an explicit commit that is not on the remote is refused before anything is written', () => {
+    const dir = gh.consumer({ 'skill-solidly.yml': consumerManifest(v1) });
+    sync(dir, quiet);
+    const before = read(dir, 'skill-solidly/resolved.json');
+    const err = (() => {
+      try {
+        bump(dir, 'tool', 'f'.repeat(40), quiet);
+      } catch (e) {
+        return e.message;
+      }
+    })();
+    assert.match(err, /pk\/tool: commit f{40} not found/);
+    assert.doesNotMatch(err, /restored/); // refused up front, not after a failed sync
+    assert.equal(read(dir, 'skill-solidly.yml'), consumerManifest(v1));
+    assert.equal(read(dir, 'skill-solidly/resolved.json'), before);
+  });
+
+  test('refuses to write through a symlinked manifest', () => {
+    const outside = mkdtempSync(join(tmpdir(), 'skill-solidly-outside-'));
+    writeFileSync(join(outside, 'shared.yml'), consumerManifest(v1));
+    const dir = gh.consumer({ 'skill-solidly.yml': consumerManifest(v1) });
+    sync(dir, quiet);
+    rmSync(join(dir, 'skill-solidly.yml'));
+    symlinkSync(join(outside, 'shared.yml'), join(dir, 'skill-solidly.yml'));
+    gh.commit('pk/tool', { 'NOTES.md': 'v2' });
+    assert.throws(() => bump(dir, 'tool', undefined, quiet), /skill-solidly\.yml is a symlink/);
+    assert.equal(read(outside, 'shared.yml'), consumerManifest(v1));
+  });
+
+  test('keeps the original spelling of a quoted value: escapes and quotes stay as written', () => {
+    const v2 = gh.commit('pk/tool', { 'NOTES.md': 'v2' });
+    const escaped = (ref) => consumerManifest(ref).replace(`"pk/tool#${ref}"`, `"pk\\/tool#${ref}"`);
+    const dir = gh.consumer({ 'skill-solidly.yml': escaped(v1) });
+    sync(dir, quiet);
+    bump(dir, 'tool', v2, quiet);
+    assert.equal(read(dir, 'skill-solidly.yml'), escaped(v2));
+  });
+
+  test('a YAML alias of a bumped dependency is edited once, at its anchor', () => {
+    gh.commit('pk/tool', { 'NOTES.md': 'v2' });
+    const v3 = gh.commit('pk/tool', { 'NOTES.md': 'v3' });
+    const anchored = (ref) => consumerManifest(ref, ['  again: *pin']).replace(`tool: "pk/tool#${ref}"`, `tool: &pin "pk/tool#${ref}"`);
+    const dir = gh.consumer({ 'skill-solidly.yml': anchored(v1) });
+    sync(dir, quiet);
+    const r = bump(dir, 'tool', undefined, quiet);
+    assert.deepEqual(r.aliases, ['tool', 'again']);
+    assert.equal(read(dir, 'skill-solidly.yml'), anchored(v3));
+
+    // An anchor outside the dependencies being moved isn't bump's to edit.
+    const outside = `x-ref: &pin "pk/tool#${v3}"\n${consumerManifest(v3).replace(`tool: "pk/tool#${v3}"`, 'tool: *pin')}`;
+    writeFileSync(join(dir, 'skill-solidly.yml'), outside);
+    assert.throws(() => bump(dir, 'tool', v1, quiet), /dependencies\.tool: its anchor is not one of the dependencies being bumped/);
+    assert.equal(read(dir, 'skill-solidly.yml'), outside);
+  });
+
+  test('a failed sync that registered a new package says to prune it, and pruning leaves check clean', () => {
+    gh.commit('pk/other', { 'skills/o/SKILL.md': skill('o'), 'skill-solidly.yml': 'name: other\nexports:\n  o: skills/o\n' });
+    const dir = gh.consumer({ 'skill-solidly.yml': consumerManifest(v1) });
+    sync(dir, quiet);
+    gh.commit('pk/tool', { 'skill-solidly.yml': 'name: tool\nexports:\n  other: skills/t\ndependencies:\n  o: pk/other#main\n' });
+    assert.throws(() => bump(dir, 'tool', undefined, quiet), /restored; checkouts may have moved, so run "skill-solidly sync --prune"/);
+    assert.equal(read(dir, 'skill-solidly.yml'), consumerManifest(v1));
+    sync(dir, quiet); // a plain sync leaves the failed sync's registration behind
+    assert.match(check(dir).join('\n'), /pk-other/);
+    sync(dir, { ...quiet, prune: true });
+    assert.deepEqual(check(dir), []);
+  });
+
+  test('a commit range whose history cannot be fetched is reported as unavailable, not as a short list', () => {
+    const a = v1;
+    gh.commit('pk/tool', { 'NOTES.md': 'b' });
+    const c = gh.commit('pk/tool', { 'NOTES.md': 'c' });
+    // A shallow checkout holding only the two endpoints, like sync leaves one.
+    const sub = join(gh.tmp, 'shallow');
+    sh(gh.tmp, 'clone', '-q', '--depth', '1', `${gh.base}/pk/tool.git`, sub);
+    sh(sub, 'fetch', '-q', '--depth', '1', 'origin', a);
+    renameSync(join(gh.base, 'pk', 'tool.git'), join(gh.base, 'pk', 'gone.git')); // the remote goes away
+    const range = commitRange(sub, 'pk/tool', a, c);
+    assert.match(range.unavailable, /couldn't fetch the full history of pk\/tool/);
+    assert.deepEqual([range.added, range.dropped], [[], []]);
+
+    // A commit the checkout doesn't have is unavailable too, not an error after the update.
+    const full = join(gh.tmp, 'full');
+    sh(gh.tmp, 'clone', '-q', join(gh.tmp, 'work', 'pk', 'tool'), full);
+    const missing = commitRange(full, 'pk/tool', 'e'.repeat(40), c);
+    assert.match(missing.unavailable, /eeeeeeeeeeee not found in pk\/tool/);
+
+    const out = formatReport({ repo: 'pk/tool', aliases: ['tool'], ref: c, why: 'as given', repos: [{ repo: 'pk/tool', from: a, to: c, ...range }], workflows: [], headerOnly: [] });
+    assert.ok(out.includes('    commit list unavailable: couldn\'t fetch the full history of pk/tool'));
+    assert.ok(!out.some((l) => /commit\(s\)|drops/.test(l)));
   });
 });
