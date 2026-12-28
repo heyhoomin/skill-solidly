@@ -123,3 +123,13 @@ export function commitRange(subDir, repo, from, to) {
     (git(subDir, ['log', '--no-decorate', '--format=%h %s', range]) || '').split('\n').filter(Boolean);
   return { added: log(`${from}..${to}`), dropped: log(`${to}..${from}`) };
 }
+
+/**
+ * One file's diff between two commits of a checkout (`git diff <from> <to> --
+ * <path>`), with no external diff driver or text conversion. Fetches the
+ * blobs it needs on demand from the checkout's own remote.
+ */
+export function fileDiff(subDir, repo, from, to, path) {
+  const url = repoUrl(repo);
+  return git(subDir, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', from, to, '--', path], { url }) ?? '';
+}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, test } from 'node:test';
 import { bump } from '../src/bump.mjs';
@@ -135,5 +135,38 @@ describe('bump', () => {
     assert.throws(() => bump(dir, 'tool', 'no-such-branch', quiet), /ref "no-such-branch" not found/);
     writeFileSync(join(dir, 'skill-solidly.yml'), `${consumerManifest(v1)}pins:\n  pk/tool: ${v1}\n`);
     assert.throws(() => bump(dir, 'tool', undefined, quiet), /pk\/tool is settled by pins/);
+  });
+
+  test("shows the diff of each bumped package's declared changelog", () => {
+    gh.commit('pk/tool', {
+      'CHANGELOG.md': '# Changelog\n\n## 1.0\n- first\n',
+      'skill-solidly.yml': toolManifest('tool', ['changelog: CHANGELOG.md']),
+      'more/skills/m/SKILL.md': skill('m'),
+      'more/NEWS.md': 'news 1\n',
+      'more/skill-solidly.yml': 'name: more\nexports:\n  m: skills/m\nchangelog: ./NEWS.md\n',
+    });
+    const start = sh(join(gh.tmp, 'work', 'pk', 'tool'), 'rev-parse', 'HEAD');
+    const dir = gh.consumer({ 'skill-solidly.yml': consumerManifest(start, [`  more: pk/tool/more#${start}`]) });
+    sync(dir, quiet);
+    gh.commit('pk/tool', { 'CHANGELOG.md': '# Changelog\n\n## 1.1\n- second\n\n## 1.0\n- first\n' });
+    const lines = [];
+    const r = bump(dir, 'tool', undefined, { log: (l) => lines.push(l) });
+    const [more, tool] = r.repos[0].changelogs;
+    assert.deepEqual([more.package, more.path, more.diff], ['more', 'more/NEWS.md', '']);
+    assert.equal(tool.path, 'CHANGELOG.md');
+    assert.match(tool.diff, /^\+## 1\.1\n\+- second$/m);
+    assert.doesNotMatch(tool.diff, /^\+## 1\.0/m);
+    const out = lines.join('\n');
+    assert.match(out, /tool's changelog \(CHANGELOG\.md\):\n(.*\n)*\s+\+- second/);
+    assert.match(out, /more's changelog \(more\/NEWS\.md\): unchanged/);
+  });
+
+  test('a changelog path must stay inside its package', () => {
+    for (const bad of ['../CHANGELOG.md', '/etc/passwd', 'a/../../x.md', 'docs/', '.git/config']) {
+      gh.commit('pk/tool', { 'skill-solidly.yml': toolManifest('tool', [`changelog: ${JSON.stringify(bad)}`]) });
+      const dir = gh.consumer({ 'skill-solidly.yml': consumerManifest('main') });
+      assert.throws(() => sync(dir, quiet), /changelog: .* is not a file inside the package/, bad);
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

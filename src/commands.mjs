@@ -88,7 +88,12 @@ export function init(root) {
 }
 
 /** Resolve, fetch, write resolved.json and wrappers. */
-export function sync(root, { prune = false, log = console.log } = {}) {
+export function sync(root, options = {}) {
+  return syncGraph(root, options).resolved;
+}
+
+/** sync, returning the resolved graph too (its packages' manifests), for commands built on it. */
+export function syncGraph(root, { prune = false, log = console.log } = {}) {
   const previous = readResolved(root);
   const graph = resolveGraph(root, { fetch: true, previous, log });
   const files = plannedWrappers(root, graph);
@@ -145,7 +150,7 @@ export function sync(root, { prune = false, log = console.log } = {}) {
       log(`orphan ${path} (nothing needs it; run "skill-solidly sync --prune" to remove it)`);
     }
   }
-  return resolved;
+  return { graph, resolved };
 }
 
 /** Fetch exactly the recorded gitlinks, change nothing. For CI and session hooks. */

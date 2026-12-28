@@ -3,11 +3,11 @@
 // fetches, checks out and writes files; the report reads git history and the
 // rendered workflows, never runs package code.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import YAML from 'yaml';
-import { commitRange, isSha, remoteHead, resolveRemoteRef } from './git.mjs';
+import { join, posix } from 'node:path';
+import { commitRange, fileDiff, isSha, remoteHead, resolveRemoteRef } from './git.mjs';
 import { loadConsumer, MANIFEST, parseRef, RESOLVED } from './manifest.mjs';
-import { sync } from './commands.mjs';
+import { syncGraph } from './commands.mjs';
 import { workflowBody } from './workflows.mjs';
 
 const short = (sha) => (sha ? sha.slice(0, 12) : '(none)');
@@ -67,8 +67,9 @@ export function bump(root, alias, ref, { log = console.log } = {}) {
 
   if (rewritten !== text) writeFileSync(path, rewritten);
   let after;
+  let graph;
   try {
-    after = sync(root, { log: () => {} });
+    ({ graph, resolved: after } = syncGraph(root, { log: () => {} }));
   } catch (err) {
     writeFileSync(path, text);
     throw new Error(`${err.message}\n(${MANIFEST} is restored; checkouts may have moved, so run "skill-solidly sync")`);
@@ -81,7 +82,11 @@ export function bump(root, alias, ref, { log = console.log } = {}) {
     const to = after.checkouts[repo]?.sha ?? null;
     if (from === to) continue;
     const entry = { repo, from, to, added: [], dropped: [] };
-    if (from && to) Object.assign(entry, commitRange(join(root, after.checkouts[repo].path), repo, from, to));
+    if (from && to) {
+      const sub = join(root, after.checkouts[repo].path);
+      Object.assign(entry, commitRange(sub, repo, from, to));
+      entry.changelogs = changelogsOf(graph, repo).map((c) => ({ ...c, diff: fileDiff(sub, repo, from, to, c.path) }));
+    }
     report.repos.push(entry);
   }
   const nowWorkflows = snapshot(root, Object.keys(after.workflows ?? {}));
@@ -97,6 +102,14 @@ export function bump(root, alias, ref, { log = console.log } = {}) {
 
   for (const line of formatReport(report)) log(line);
   return report;
+}
+
+/** The changelog each package of a repo declares: its package and its path inside the repo. */
+function changelogsOf(graph, repo) {
+  return [...graph.packages.values()]
+    .filter((p) => p.repo === repo && p.manifest.changelog)
+    .map((p) => ({ package: p.manifest.name, path: posix.normalize(posix.join(p.subdir || '.', p.manifest.changelog)) }))
+    .sort((a, b) => a.package.localeCompare(b.package));
 }
 
 /** Replace the ref of each alias's dependency scalar, leaving every other byte of the file as it was. */
@@ -146,6 +159,14 @@ export function formatReport(r) {
     if (!m.from || !m.to) continue;
     lines.push(`    ${short(m.from)}..${short(m.to)}: ${m.added.length} commit(s)`);
     for (const c of m.added) lines.push(`      ${c}`);
+    for (const c of m.changelogs ?? []) {
+      if (!c.diff) {
+        lines.push(`    ${c.package}'s changelog (${c.path}): unchanged`);
+        continue;
+      }
+      lines.push(`    ${c.package}'s changelog (${c.path}):`);
+      for (const l of c.diff.split('\n')) lines.push(`      ${l}`);
+    }
     if (m.dropped.length) {
       const where = m.added.length ? 'is on another line of history' : 'is older';
       lines.push(`    ${short(m.to)} ${where}: it drops ${m.dropped.length} commit(s) of ${short(m.from)}`);

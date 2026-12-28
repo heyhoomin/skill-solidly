@@ -55,6 +55,7 @@ export function normalizePackage(raw, fallbackName) {
     tools: raw.tools ?? {},
     capabilities: raw.capabilities ?? [],
     workflows: raw.workflows ?? {}, // CI workflows a consumer may vendor: name -> template file in the package
+    changelog: raw.changelog ?? null, // a file in the package that `bump` shows the diff of
   };
   for (const [name, spec] of Object.entries(raw.params ?? {})) {
     const s = typeof spec === 'object' && spec !== null ? spec : { type: 'string', default: spec };
@@ -72,6 +73,9 @@ export function normalizePackage(raw, fallbackName) {
     if (typeof file !== 'string' || !/^(\.\/)?[\w.-]+(\/[\w.-]+)*\.ya?ml$/.test(file) || file.split('/').includes('..')) {
       errors.push(`workflow ${name}: ${JSON.stringify(file)} is not a .yml file inside the package`);
     }
+  }
+  if (pkg.changelog !== null && (typeof pkg.changelog !== 'string' || !/^(\.\/)?[\w.-]+(\/[\w.-]+)*$/.test(pkg.changelog) || pkg.changelog.split('/').some((p) => p === '..' || p === '.git'))) {
+    errors.push(`changelog: ${JSON.stringify(pkg.changelog)} is not a file inside the package`);
   }
   if (errors.length) throw new Error(`${pkg.name}: ${errors.join('; ')}`);
   return pkg;
