@@ -8,6 +8,9 @@ name: Release
 # and npm attaches a provenance attestation tying the version to this commit.
 # Trusted publishing needs npm 11.5.1+ on Node 22.14+, and the npm CLI itself
 # (not pnpm) for the publish.
+# Once npm has the version, a second job creates the GitHub Release for the tag,
+# with notes generated from the merged PRs. It alone can write to the repo, so
+# the job that installs and runs dependencies never holds that permission.
 
 on:
   push:
@@ -44,3 +47,13 @@ jobs:
       - run: pnpm test
       - run: npm install -g "npm@^11.5.1" # trusted publishing needs 11.5.1 or later
       - run: npm publish --access public
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+    steps:
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -301,7 +301,7 @@ skill-solidly uses itself: the root [`skill-solidly.yml`](skill-solidly.yml) pin
 
 ## Releasing
 
-`npm version <patch|minor|major>` bumps `package.json` and tags `vX.Y.Z`; `git push --follow-tags` runs `.github/workflows/release.yml`, which installs and tests with pnpm, then publishes that version with trusted publishing (no npm token stored) and provenance. The publish step alone uses the npm CLI: npm documents trusted publishing for its own CLI only. The tag must match `package.json`'s version.
+`npm version <patch|minor|major>` bumps `package.json` and tags `vX.Y.Z`; `git push --follow-tags` runs `.github/workflows/release.yml`, which installs and tests with pnpm, then publishes that version with trusted publishing (no npm token stored) and provenance. The publish step alone uses the npm CLI: npm documents trusted publishing for its own CLI only. The tag must match `package.json`'s version. Once npm has the version, a second job creates the GitHub Release for the tag, with notes generated from the merged PRs.
 
 ## Tests
 
