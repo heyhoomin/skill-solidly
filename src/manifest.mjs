@@ -54,6 +54,7 @@ export function normalizePackage(raw, fallbackName) {
     peers: raw.peers ?? [],
     tools: raw.tools ?? {},
     capabilities: raw.capabilities ?? [],
+    workflows: raw.workflows ?? {}, // CI workflows a consumer may vendor: name -> template file in the package
   };
   for (const [name, spec] of Object.entries(raw.params ?? {})) {
     const s = typeof spec === 'object' && spec !== null ? spec : { type: 'string', default: spec };
@@ -65,6 +66,12 @@ export function normalizePackage(raw, fallbackName) {
   }
   for (const name of Object.keys(pkg.parts)) {
     if (Object.hasOwn(pkg.exports, name)) errors.push(`"${name}" is both an export and a part`);
+  }
+  for (const [name, file] of Object.entries(pkg.workflows)) {
+    if (!/^[\w.-]+$/.test(name)) errors.push(`workflow "${name}": a name is letters, digits, ".", "-" and "_"`);
+    if (typeof file !== 'string' || !/^(\.\/)?[\w.-]+(\/[\w.-]+)*\.ya?ml$/.test(file) || file.split('/').includes('..')) {
+      errors.push(`workflow ${name}: ${JSON.stringify(file)} is not a .yml file inside the package`);
+    }
   }
   if (errors.length) throw new Error(`${pkg.name}: ${errors.join('; ')}`);
   return pkg;
@@ -81,7 +88,7 @@ export function skillsOf(manifest) {
 /** Overlay a consumer extension on a manifest: maps merge key by key, everything else is replaced. */
 export function mergeManifest(base, ext) {
   const out = { ...base, ...ext };
-  for (const k of ['exports', 'parts', 'params', 'dependencies', 'tools']) {
+  for (const k of ['exports', 'parts', 'params', 'dependencies', 'tools', 'workflows']) {
     if (base[k] || ext[k]) out[k] = { ...(base[k] ?? {}), ...(ext[k] ?? {}) };
   }
   return out;
@@ -149,7 +156,28 @@ export function loadConsumer(root) {
     pins: Object.fromEntries(Object.entries(raw.pins ?? {}).map(([k, v]) => [k.toLowerCase(), v])),
     extensions: Object.fromEntries(Object.entries(raw.extensions ?? {}).map(([k, v]) => [k.toLowerCase(), v])),
     context: normalizeContext(raw.context ?? {}),
+    workflows: normalizeWorkflows(raw.workflows ?? {}),
   };
+}
+
+/**
+ * Vendored workflows: `{ "alias:workflow": ".github/workflows/<file>.yml" }`.
+ * sync renders the package's workflow into that file in the consumer repo, so
+ * it runs from the consumer's own code: no cross-repo `uses:`.
+ */
+function normalizeWorkflows(raw) {
+  const out = {};
+  const seen = new Map();
+  for (const [key, path] of Object.entries(raw)) {
+    if (!/^[\w.-]+:[\w.-]+$/.test(key)) throw new Error(`workflows: expected "alias:workflow", got ${JSON.stringify(key)}`);
+    if (typeof path !== 'string' || !/^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(path)) {
+      throw new Error(`workflows ${key}: the file must be .github/workflows/<name>.yml, got ${JSON.stringify(path)}`);
+    }
+    if (seen.has(path)) throw new Error(`workflows ${key}: ${path} is already the file for ${seen.get(path)}`);
+    seen.set(path, key);
+    out[key] = path;
+  }
+  return out;
 }
 
 /**

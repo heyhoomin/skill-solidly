@@ -5,6 +5,7 @@ import { git, gitlink, initSubmodules, submodulesUnder } from './git.mjs';
 import { loadConsumer, MANIFEST, PACKAGES_DIR, RESOLVED, skillsOf, STATE_DIR, TARGETS } from './manifest.mjs';
 import { resolveGraph } from './resolve.mjs';
 import { BEGIN, END, hasConsumerNotes, plannedWrappers, sharedSkillsDir } from './wrappers.mjs';
+import { isGeneratedWorkflow, plannedWorkflows } from './workflows.mjs';
 
 const readResolved = (root) =>
   existsSync(join(root, RESOLVED)) ? JSON.parse(readFileSync(join(root, RESOLVED), 'utf8')) : null;
@@ -91,6 +92,13 @@ export function sync(root, { prune = false, log = console.log } = {}) {
   const previous = readResolved(root);
   const graph = resolveGraph(root, { fetch: true, previous, log });
   const files = plannedWrappers(root, graph);
+  const workflows = plannedWorkflows(root, graph.resolved);
+  // Never overwrite a workflow the consumer wrote: only one sync wrote.
+  for (const path of workflows.keys()) {
+    if (existsSync(join(root, path)) && !isGeneratedWorkflow(root, path)) {
+      throw new Error(`${path} is a workflow skill-solidly did not write; move it, or give the vendored workflow another file`);
+    }
+  }
 
   // Wrappers sync wrote before but no longer plans are removed, if still ours.
   // With one shared skills folder, .claude/skills paths are that folder seen
@@ -113,6 +121,15 @@ export function sync(root, { prune = false, log = console.log } = {}) {
     if (want.link) writeLink(root, path, want.link);
     else writeFile(root, path, want.content);
     log(want.link ? `link ${path} -> ${want.link}` : `write ${path}`);
+  }
+  for (const old of Object.keys(previous?.workflows ?? {})) {
+    if (workflows.has(old) || !isGeneratedWorkflow(root, old)) continue;
+    rmSync(join(root, old));
+    log(`remove ${old}`);
+  }
+  for (const [path, content] of workflows) {
+    writeFile(root, path, content);
+    log(`write ${path}`);
   }
   const resolved = { ...graph.resolved, wrappers: [...files.keys()].sort() };
   writeFile(root, RESOLVED, `${JSON.stringify(resolved, null, 2)}\n`);
@@ -248,6 +265,24 @@ export function check(root) {
       else if (!existsSync(join(full, 'SKILL.md'))) problems.push(`${path}: symlink is broken (on Windows, clone with core.symlinks=true)`);
     } else if (!existsSync(full)) problems.push(`${path}: wrapper missing; run "skill-solidly sync"`);
     else if (generatedPart(readFileSync(full, 'utf8')) !== generatedPart(want.content)) problems.push(`${path}: generated block differs from what sync writes`);
+  }
+
+  // Vendored workflows match what sync would write, byte for byte.
+  if (JSON.stringify(fresh.workflows ?? {}) !== JSON.stringify(resolved.workflows ?? {})) {
+    problems.push(`workflows in ${RESOLVED} are stale; run "skill-solidly sync"`);
+  }
+  let workflows = new Map();
+  try {
+    workflows = plannedWorkflows(root, fresh);
+  } catch (err) {
+    problems.push(err.message);
+  }
+  for (const [path, content] of workflows) {
+    const full = join(root, path);
+    if (!existsSync(full)) problems.push(`${path}: vendored workflow missing; run "skill-solidly sync"`);
+    else if (readFileSync(full, 'utf8') !== content) {
+      problems.push(`${path}: differs from what sync writes (edited by hand, or a bump that skipped "skill-solidly sync"?)`);
+    }
   }
   return problems;
 }

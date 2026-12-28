@@ -827,3 +827,132 @@ describe('local packages (in the consumer repo)', () => {
     assert.match(check(dir).join('\n'), /bindings in skill-solidly\/resolved\.json are stale/);
   });
 });
+
+describe('vendored workflows', () => {
+  const template = [
+    'name: Loop review',
+    'on:',
+    '  workflow_call:',
+    'jobs:',
+    '  review:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - run: git submodule update --init --depth 1 -- {{skill-solidly checkouts}}',
+    '      - run: node {{skill-solidly path loop}}/scripts/helper.mjs --reviewer {{skill-solidly binding loop reviewer}}',
+    '      - run: echo "cap {{skill-solidly binding loop round_cap}} finder {{skill-solidly binding? reviewer finder}} none [{{skill-solidly binding? nope x}}]"',
+    '      - run: echo "${{ github.repository }}"',
+    '',
+  ].join('\n');
+
+  beforeEach(() => {
+    setupChain();
+    gh.commit('pk/loop', {
+      'workflows/review.yml': template,
+      'workflows/bad.yml': 'on: push\njobs: {x: {runs-on: "{{skill-solidly binding loop base_branch}}"}}\n',
+      'skill-solidly.yml': [
+        'name: loop',
+        'exports:',
+        '  round: skills/round',
+        'params:',
+        '  base_branch: { type: string, default: main }',
+        '  round_cap: { type: int, default: 5 }',
+        '  reviewer: { type: skill, default: "pk/reviewer#main" }',
+        'workflows:',
+        '  review: workflows/review.yml',
+        '  bad: workflows/bad.yml',
+        'peers:',
+        '  - { kind: agents-md-section, section: Review Rules }',
+        '',
+      ].join('\n'),
+    });
+  });
+
+  const withWorkflow = (...more) => [...baseManifest, 'workflows:', '  loop:review: .github/workflows/loop-review.yml', ...more];
+
+  test('sync renders the template into the consumer, with a header, and check passes', () => {
+    const dir = consumerWith(withWorkflow());
+    sync(dir, quiet);
+    const w = read(dir, '.github/workflows/loop-review.yml');
+    assert.match(w, /^# skill-solidly:generated from loop's workflow "review" \(pk\/loop@[0-9a-f]{12}:workflows\/review\.yml\)\.\n# Don't edit this file/);
+    assert.match(w, /-- skill-solidly\/packages\/pk-loop skill-solidly\/packages\/pk-reviewer skill-solidly\/packages\/up-finder\n/);
+    assert.match(w, /node skill-solidly\/packages\/pk-loop\/scripts\/helper\.mjs --reviewer skill-solidly\/packages\/pk-reviewer\/skills\/reviewer/);
+    assert.match(w, /cap 5 finder skill-solidly\/packages\/up-finder\/skills\/find none \[\]/);
+    // Actions expressions are the template's own text, untouched.
+    assert.match(w, /echo "\$\{\{ github\.repository \}\}"/);
+    assert.deepEqual(resolvedOf(dir).workflows, {
+      '.github/workflows/loop-review.yml': { package: 'loop', workflow: 'review', template: 'skill-solidly/packages/pk-loop/workflows/review.yml' },
+    });
+    assert.deepEqual(check(dir), []);
+  });
+
+  test('an argument flows into the rendered workflow, and check notices a skipped sync', () => {
+    const dir = consumerWith(withWorkflow());
+    sync(dir, quiet);
+    writeFileSync(join(dir, 'skill-solidly.yml'), [...withWorkflow('args:', '  loop:', '    round_cap: 8'), ''].join('\n'));
+    assert.match(check(dir).join('\n'), /\.github\/workflows\/loop-review\.yml: differs from what sync writes/);
+    sync(dir, quiet);
+    assert.match(read(dir, '.github/workflows/loop-review.yml'), /cap 8 /);
+    assert.deepEqual(check(dir), []);
+  });
+
+  test('check fails on a hand-edited or missing vendored workflow', () => {
+    const dir = consumerWith(withWorkflow());
+    sync(dir, quiet);
+    const path = join(dir, '.github/workflows/loop-review.yml');
+    writeFileSync(path, readFileSync(path, 'utf8').replace('runs-on: ubuntu-latest', 'runs-on: self-hosted'));
+    assert.match(check(dir).join('\n'), /loop-review\.yml: differs from what sync writes/);
+    rmSync(path);
+    assert.match(check(dir).join('\n'), /loop-review\.yml: vendored workflow missing/);
+  });
+
+  test("sync never overwrites a workflow it didn't write, and removes one no longer wanted", () => {
+    const mine = consumerWith(withWorkflow(), { '.github/workflows/loop-review.yml': 'name: mine\n' });
+    assert.throws(() => sync(mine, quiet), /loop-review\.yml is a workflow skill-solidly did not write/);
+    assert.equal(read(mine, '.github/workflows/loop-review.yml'), 'name: mine\n');
+
+    gh = null;
+    setupChain();
+    gh.commit('pk/loop', {
+      'workflows/review.yml': template,
+      'skill-solidly.yml': read(join(gh.tmp, 'work', 'pk', 'loop'), 'skill-solidly.yml') + 'workflows:\n  review: workflows/review.yml\n',
+    });
+    const dir = consumerWith(withWorkflow(), { '.github/workflows/ci.yml': 'name: ci\n' });
+    sync(dir, quiet);
+    writeFileSync(join(dir, 'skill-solidly.yml'), [...baseManifest, ''].join('\n'));
+    sync(dir, quiet);
+    assert.equal(existsSync(join(dir, '.github/workflows/loop-review.yml')), false);
+    assert.equal(read(dir, '.github/workflows/ci.yml'), 'name: ci\n');
+    assert.deepEqual(resolvedOf(dir).workflows, {});
+    assert.deepEqual(check(dir), []);
+  });
+
+  test('a value that is not a plain path or word never reaches the workflow', () => {
+    const dir = consumerWith([
+      ...baseManifest,
+      'workflows:',
+      '  loop:bad: .github/workflows/bad.yml',
+      'args:',
+      '  loop:',
+      '    base_branch: "${{ secrets.TOKEN }}"',
+    ]);
+    assert.throws(() => sync(dir, quiet), /would put "\$\{\{ secrets\.TOKEN \}\}" into the workflow/);
+    assert.equal(existsSync(join(dir, '.github/workflows/bad.yml')), false);
+  });
+
+  test('an unknown workflow, a bad file path and an unknown placeholder are errors', () => {
+    const unknown = consumerWith([...baseManifest, 'workflows:', '  loop:nope: .github/workflows/x.yml']);
+    assert.throws(() => sync(unknown, quiet), /workflows loop:nope: loop has no workflow "nope" \(it has review, bad\)/);
+
+    setupChain();
+    const outside = consumerWith([...baseManifest, 'workflows:', '  loop:review: workflows/x.yml']);
+    assert.throws(() => sync(outside, quiet), /the file must be \.github\/workflows\/<name>\.yml/);
+
+    setupChain();
+    gh.commit('pk/loop', {
+      'workflows/review.yml': 'x: "{{skill-solidly secret TOKEN}}"\n',
+      'skill-solidly.yml': read(join(gh.tmp, 'work', 'pk', 'loop'), 'skill-solidly.yml') + 'workflows:\n  review: workflows/review.yml\n',
+    });
+    const odd = consumerWith(withWorkflow());
+    assert.throws(() => sync(odd, quiet), /\{\{skill-solidly secret TOKEN\}\} is not a placeholder skill-solidly knows/);
+  });
+});

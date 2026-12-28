@@ -74,6 +74,8 @@ context:                              # extra reading for a skill, loaded only w
       when: a reviewer fails twice in a row
     - file: "acme/agent-notes/review/rounds.md#main" # ...or in a (private) repo
       when: a round will not converge
+workflows:                            # CI workflows to copy into this repo (optional; see "Vendored workflows")
+  review-loop:claude-review: .github/workflows/review-loop-claude-review.yml
 ```
 
 **Enabled skills** shape what the agent sees:
@@ -109,6 +111,8 @@ params:                               # the package's signature
 dependencies: {}                      # packages always needed: alias -> reference
 peers:                                # things the consumer must provide; checked, never fetched
   - { kind: agents-md-section, section: Code Review Rules }
+workflows:                            # CI workflows a consumer may vendor: name -> template in the package
+  claude-review: workflows/claude-review.yml
 ```
 
 - **Skill folders:** an export or part maps a name to a folder holding a `SKILL.md`; `.` means the package's own folder, so a one-skill package can simply be the skill folder with a manifest beside its `SKILL.md`.
@@ -139,6 +143,28 @@ A dependency can be a folder in your own repo: `dependencies: { pr-body: ./agent
 2. For each package, follow its `dependencies` and, for each skill or file param, the consumer's argument or setting if given, otherwise the default. A replaced default is never fetched.
 3. One commit per repo. When two packages want the same repo at different commits: a `pins` entry wins; otherwise, if one commit is an ancestor of the other, the newer one wins; otherwise sync stops and asks for a pin.
 4. Check out each repo once at `skill-solidly/packages/<owner>-<repo>`, find the packages in it, write `skill-solidly/resolved.json` (checkouts, packages, every param's binding and its source, context), and generate wrappers.
+
+## Vendored workflows
+
+A package can ship a CI workflow, such as a GitHub Actions job that runs one of its skills. A consumer that wants it maps it to a file under `.github/workflows/`, and `sync` renders the package's template into that file. The copy runs from the consumer's own repo:
+
+- **No cross-repo code at run time.** Nothing calls `uses: owner/repo/...@sha`, so a repo that restricts Actions needs no allow-list entry for the package.
+- **Every bump shows its real diff.** Moving a pin rewrites the file, so the consumer's pull request shows exactly what changed in the workflow, not just a new commit SHA.
+- **The consumer keeps its own trigger.** A package's workflow is usually a reusable one (`on: workflow_call`). The consumer's own small workflow calls it with `uses: ./.github/workflows/<file>.yml`, choosing the triggers, secrets and inputs.
+
+A template is the workflow itself, with placeholders that `sync` fills in from `resolved.json`:
+
+| Placeholder | Becomes |
+|---|---|
+| `{{skill-solidly path <package>}}` | where the package is installed |
+| `{{skill-solidly binding <package> <param>}}` | the param's value; a `skill` or `file` binding becomes its path, `null` becomes nothing |
+| `{{skill-solidly binding? <package> <param>}}` | the same, or nothing when that package or param isn't in the graph |
+| `{{skill-solidly checkouts}}` | every repo checkout's path, space-separated, for a job to fetch with `git submodule update --init` |
+
+- **Plain values only.** A value must be letters, digits, `.`, `_`, `/` and `-`. Anything else fails `sync`, so a manifest can never put YAML or an Actions expression (`${{ … }}`) into the workflow.
+- **A generated header.** The file starts with a header naming its package, commit and template.
+- **Ownership.** `sync` never overwrites a workflow without that header. It removes the file when the consumer drops the mapping.
+- **Bumps go through a person or a session.** A GitHub App token can't push changes to `.github/workflows/`, so pin bumps that change a vendored workflow are pushed from a session or by hand.
 
 ## Wrappers
 
@@ -221,7 +247,8 @@ versions:
 - bindings, their sources, context and the package set still follow from the manifests;
 - every bound skill, export and part has its `SKILL.md`, and every context file exists;
 - every peer is satisfied;
-- every wrapper's generated block matches what sync would write.
+- every wrapper's generated block matches what sync would write;
+- every vendored workflow matches, byte for byte, what sync would render.
 
 ## Tests
 
