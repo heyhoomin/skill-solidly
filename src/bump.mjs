@@ -3,17 +3,19 @@
 // fetches, checks out and writes files; the report reads git history and the
 // rendered workflows, never runs package code.
 import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import YAML from 'yaml';
-import { commitRange, isSha, remoteHasCommit, remoteHead, repoUrl, resolveRemoteRef } from './git.mjs';
+import { commitRange, DIFF_MAX, fileDiff, isSha, objectType, remoteHasCommit, remoteHead, repoUrl, resolveRemoteRef } from './git.mjs';
 import { loadConsumer, MANIFEST, parseRef, RESOLVED } from './manifest.mjs';
-import { sync } from './commands.mjs';
+import { syncGraph } from './commands.mjs';
 import { workflowBody } from './workflows.mjs';
 
 const short = (sha) => (sha ? sha.slice(0, 12) : '(none)');
-// A ref given on the command line: a branch, tag or commit name. Never
-// starting with "-", so it can't be read as a git option.
-const REF = /^[\w][\w./-]*$/;
+// A ref given on the command line: a branch, tag or commit name (`+` and
+// `@` included, as in `v1.0.0+build` or `release@next`). Never starting with
+// "-" or ".", so it can't be read as a git option; no spaces, `#`, `:` or
+// `{`, so it stays one plain value in the manifest.
+const REF = /^\w[\w./+@-]*$/;
 
 /**
  * Bump `alias` to `ref`. Without `ref`: a dependency on a branch or tag keeps
@@ -77,8 +79,9 @@ export function bump(root, alias, ref, { log = console.log } = {}) {
 
   if (rewritten !== text) writeFileSync(path, rewritten);
   let after;
+  let graph;
   try {
-    after = sync(root, { log: () => {} });
+    ({ graph, resolved: after } = syncGraph(root, { log: () => {} }));
   } catch (err) {
     // Restore only what bump wrote: never overwrite an edit made meanwhile.
     const restored = !isLink(path) && readFileSync(path, 'utf8') === rewritten;
@@ -97,7 +100,11 @@ export function bump(root, alias, ref, { log = console.log } = {}) {
     if (from === to) continue;
     const entry = { repo, from, to, added: [], dropped: [] };
     // The update is done: a commit list git can't produce is reported as unavailable, never an error.
-    if (from && to) Object.assign(entry, commitRange(join(root, after.checkouts[repo].path), repo, from, to));
+    if (from && to) {
+      const sub = join(root, after.checkouts[repo].path);
+      Object.assign(entry, commitRange(sub, repo, from, to));
+      if (!entry.unavailable) entry.changelogs = changelogsOf(graph, repo).map((c) => changelogDiff(sub, repo, from, to, c));
+    }
     report.repos.push(entry);
   }
   const nowWorkflows = snapshot(root, Object.keys(after.workflows ?? {}));
@@ -113,6 +120,26 @@ export function bump(root, alias, ref, { log = console.log } = {}) {
 
   for (const line of formatReport(report)) log(line);
   return report;
+}
+
+/**
+ * A declared changelog's diff, only ever of one file: a path that is a
+ * directory at either commit, or missing at both, is reported as such
+ * instead of diffed (a directory would print every file under it).
+ */
+function changelogDiff(sub, repo, from, to, c) {
+  const types = [objectType(sub, from, c.path), objectType(sub, to, c.path)];
+  if (types.includes('tree')) return { ...c, diff: '', problem: 'is a directory, not a file: not shown' };
+  if (types.every((t) => t === null)) return { ...c, diff: '', problem: 'not found at either commit' };
+  return { ...c, diff: fileDiff(sub, repo, from, to, c.path) };
+}
+
+/** The changelog each package of a repo declares: its package and its path inside the repo. */
+function changelogsOf(graph, repo) {
+  return [...graph.packages.values()]
+    .filter((p) => p.repo === repo && p.manifest.changelog)
+    .map((p) => ({ package: p.manifest.name, path: posix.normalize(posix.join(p.subdir || '.', p.manifest.changelog)) }))
+    .sort((a, b) => a.package.localeCompare(b.package));
 }
 
 /**
@@ -166,7 +193,8 @@ function snapshot(root, paths) {
 
 /** Lines added and removed between two texts (a longest-common-subsequence count). */
 export function lineStat(a, b) {
-  const split = (t) => (t === '' ? [] : t.split('\n'));
+  // A final newline ends the last line; it doesn't start another.
+  const split = (t) => (t === '' ? [] : (t.endsWith('\n') ? t.slice(0, -1) : t).split('\n'));
   const x = split(a);
   const y = split(b);
   let prev = new Array(y.length + 1).fill(0);
@@ -191,6 +219,22 @@ export function formatReport(r) {
     }
     lines.push(`    ${short(m.from)}..${short(m.to)}: ${m.added.length} commit(s)`);
     for (const c of m.added) lines.push(`      ${c}`);
+    for (const c of m.changelogs ?? []) {
+      if (c.problem) {
+        lines.push(`    ${c.package}'s changelog (${c.path}): ${c.problem}`);
+        continue;
+      }
+      if (c.diff === null) {
+        lines.push(`    ${c.package}'s changelog (${c.path}): diff unavailable (over ${DIFF_MAX / 1024 / 1024} MiB, or git couldn't fetch the file)`);
+        continue;
+      }
+      if (!c.diff) {
+        lines.push(`    ${c.package}'s changelog (${c.path}): unchanged`);
+        continue;
+      }
+      lines.push(`    ${c.package}'s changelog (${c.path}):`);
+      for (const l of c.diff.split('\n')) lines.push(`      ${l}`);
+    }
     if (m.dropped.length) {
       const where = m.added.length ? 'is on another line of history' : 'is older';
       lines.push(`    ${short(m.to)} ${where}: it drops ${m.dropped.length} commit(s) of ${short(m.from)}`);

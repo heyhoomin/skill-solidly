@@ -132,6 +132,7 @@ peers:                                # things the consumer must provide; checke
   - { kind: agents-md-section, section: Code Review Rules }
 workflows:                            # CI workflows a consumer may vendor: name -> template in the package
   claude-review: workflows/claude-review.yml
+changelog: CHANGELOG.md               # a file in the package that `bump` shows the diff of (optional)
 ```
 
 - **Skill folders:** an export or part maps a name to a folder holding a `SKILL.md`; `.` means the package's own folder, so a one-skill package can simply be the skill folder with a manifest beside its `SKILL.md`.
@@ -146,6 +147,7 @@ workflows:                            # CI workflows a consumer may vendor: name
 
   Without a path, a skill reference to a repo means its root package's only skill.
 - **Peer kinds:** `agents-md-section` (a heading in AGENTS.md or CLAUDE.md), `file`.
+- **Changelog:** `changelog` names a file inside the package (relative to its folder; no `.` or `..` segment, no absolute path). When [`bump`](#bumping-a-dependency) moves the package's repo, it prints that file's diff between the old and new commit (`git diff <old> <new> -- <path>`). Any format works: skill-solidly reads none, it shows what was added.
 
 ## Local packages
 
@@ -181,6 +183,7 @@ bump review-loop, file-pr (heyhoomin/skills) to 3f1c0a9e5b21: head of main, the 
 - **Only the ref changes.** The file's comments, quoting and layout are kept: `bump` replaces the ref inside that one value and nothing else.
 - **One checkout, one commit.** Every dependency in `skill-solidly.yml` on the same repo at the same ref (two packages of one monorepo, say) moves with it.
 - **`sync` still decides.** The usual [resolution](#how-resolution-works) runs, so a dependency on a branch elsewhere in the graph can move too; the report lists every repo whose commit changed, with the commit range (`<old>..<new>`) read from the checkout's history. A repo settled by a `pins` entry can't be bumped this way: change the pin.
+- **Changelogs.** For each package in a moved repo whose manifest declares a [`changelog`](#package-manifest), the report includes that file's diff between the two commits, or says it's unchanged. A path that is a directory at either commit, or missing at both, is named as such and not diffed; a diff over 16 MiB, or one git can't fetch the file for, is reported as unavailable.
 - **Workflows.** Each vendored workflow whose rendered file changed is listed with its lines added and removed (its generated header, which names the commit, aside).
 - **Errors.** A [local package](#local-packages) has no pin and can't be bumped. A ref that isn't on the remote (a commit too) is refused before anything is written, and so is a `skill-solidly.yml` that is a symlink. If `sync` fails, `skill-solidly.yml` is put back; run `skill-solidly sync --prune` to settle the checkouts (and drop any package the failed sync registered). If the history needed for a commit range can't be fetched, the report says the list is unavailable; the bump itself has still happened.
 
