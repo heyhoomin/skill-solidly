@@ -1,0 +1,16 @@
+# This repo opens and reviews its PRs with heyhoomin/skills' file-pr and
+# review-loop, pinned by commit. Bump the pin in its own PR: the vendored
+# reviewer job's diff shows exactly what changed.
+targets: [claude, codex]
+dependencies:
+  file-pr: heyhoomin/skills/skills/file-pr#2b713189c717b0e30fca0627d1ed981e5db9c14f
+  review-loop: heyhoomin/skills/skills/review-loop#2b713189c717b0e30fca0627d1ed981e5db9c14f
+enable:
+  - file-pr:file-pr
+  - review-loop:review-round
+  - { skill: review-loop:start-review, invocation: explicit }
+args:
+  file-pr:
+    after_open: review-loop:start-review
+workflows:
+  review-loop:claude-review: .github/workflows/review-loop-claude-review.yml

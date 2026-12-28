@@ -1,0 +1,63 @@
+# Copy to .github/workflows/claude-review.yml in your repo, and vendor the
+# reviewer job itself with skill-solidly, in your skill-solidly.yml:
+#
+#   workflows:
+#     review-loop:claude-review: .github/workflows/review-loop-claude-review.yml
+#
+# `skill-solidly sync` writes that file from review-loop's template at the
+# commit you pin, so the job runs from your own repo (no cross-repo `uses:`,
+# no Actions allow-list entry) and a pin bump shows the job's real diff.
+#
+# The review loop's Claude reviewer. It runs when a PR comment starts with
+# `@claude /pr-review` (the filing agent posts one per round with the
+# review loop helper's `trigger` command),
+# or by hand: Actions → Claude PR Review → Run workflow. A manual run is also
+# how a PR that changes this workflow gets its Claude review before merge,
+# since issue_comment always runs the default branch's copy. Give it the
+# round's Claude trigger comment id (`pr-review.mjs status` shows it), or the
+# loop won't count its result.
+#
+# Needs the CLAUDE_CODE_OAUTH_TOKEN secret. If you also run a general `@claude`
+# workflow, make it skip comments that start with `@claude /pr-review`.
+
+name: Claude PR Review
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+      round:
+        description: Review round (the loop's round number)
+        required: true
+      trigger:
+        description: The round's Claude trigger comment id (leave empty for a review outside the loop)
+        required: false
+
+jobs:
+  review:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.pull_request && startsWith(github.event.comment.body, '@claude /pr-review'))
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      actions: read
+      checks: read
+      statuses: read
+    uses: ./.github/workflows/review-loop-claude-review.yml # written by skill-solidly sync
+    with:
+      pr: ${{ github.event.issue.number || inputs.pr }}
+      round: ${{ inputs.round }}
+      trigger: ${{ github.event.comment.id || inputs.trigger }}
+      commenter: ${{ github.event.comment.user.login }}
+      # Optional. Leave out to use claude-code-action's defaults. A repository
+      # variable lets you change the model without a commit.
+      # model: ${{ vars.CLAUDE_REVIEW_MODEL }}
+      # effort: <low|medium|high|xhigh|max>
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
