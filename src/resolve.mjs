@@ -275,12 +275,13 @@ function owningLocal(root, path) {
 
 /**
  * Which `args` entry a package reads: its consumer alias's, else its name's.
- * One place, so the arguments a package gets and the check that every entry
- * reaches a package agree.
+ * An empty alias entry (`filer:` with nothing under it) gives nothing, so the
+ * name's entry is read, as before. One place, so the arguments a package gets
+ * and the check that every entry reaches a package agree.
  */
 function argsKeyFor(consumer, pkg, aliasToKey) {
   const alias = Object.keys(aliasToKey).find((a) => aliasToKey[a] === pkg.key);
-  if (alias && Object.hasOwn(consumer.args, alias)) return alias;
+  if (alias && consumer.args[alias] != null) return alias;
   return Object.hasOwn(consumer.args, pkg.manifest.name) ? pkg.manifest.name : null;
 }
 
@@ -503,6 +504,7 @@ function unusedArgs(consumer, packages, aliasToKey, pkgOfAlias) {
     const pkgs = readers.get(key) ?? [];
     if (pkgs.length === 0) {
       const named = pkgOfAlias(key);
+      if (named && given == null) continue; // an empty entry for a known package gives nothing to read
       const via = named && argsKeyFor(consumer, named, aliasToKey);
       if (named && via) errors.push(`args ${key}: ${named.manifest.name} reads its arguments from args ${via}; move these there`);
       else {

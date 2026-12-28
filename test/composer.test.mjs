@@ -365,6 +365,19 @@ describe('shared settings', () => {
     assert.throws(() => sync(dir, quiet), /args filer-pkg: filer-pkg reads its arguments from args filer/);
   });
 
+  test('an empty alias entry still lets the package-name entry give the arguments', () => {
+    gh.commit('pk/filer', {
+      'skills/file/SKILL.md': skill('file'),
+      'skill-solidly.yml': 'name: filer-pkg\nexports:\n  file: skills/file\nparams:\n  issue_tracker: { type: string, default: none }\n',
+    });
+    const dir = consumerWith([
+      'dependencies:', '  filer: pk/filer#main',
+      'args:', '  filer:', '  filer-pkg:', '    issue_tracker: linear',
+    ]);
+    assert.equal(sync(dir, quiet).bindings['filer-pkg'].issue_tracker, 'linear');
+    assert.deepEqual(check(dir), []);
+  });
+
   test('check fails on an argument added for an unknown param', () => {
     const dir = withTwoTrackers([]);
     sync(dir, quiet);
