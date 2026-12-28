@@ -343,6 +343,52 @@ describe('shared settings', () => {
     assert.throws(() => sync(dir, quiet), /setting "issue_traker": no package has a param by that name/);
   });
 
+  test('an argument for a param the package does not declare is an error', () => {
+    const dir = withTwoTrackers(['args:', '  filer:', '    issue_traker: github']);
+    assert.throws(() => sync(dir, quiet), /args filer\.issue_traker: filer has no param "issue_traker" \(it declares issue_tracker\)/);
+  });
+
+  test('arguments for a package that is not in the graph are an error', () => {
+    const dir = withTwoTrackers(['args:', '  flier:', '    issue_tracker: github']);
+    assert.throws(() => sync(dir, quiet), /args flier: no dependency or package named "flier" \(known: filer, loop\)/);
+  });
+
+  test('arguments under a package name that its alias already gives are an error', () => {
+    gh.commit('pk/filer', {
+      'skills/file/SKILL.md': skill('file'),
+      'skill-solidly.yml': 'name: filer-pkg\nexports:\n  file: skills/file\nparams:\n  issue_tracker: { type: string, default: none }\n',
+    });
+    const dir = consumerWith([
+      'dependencies:', '  filer: pk/filer#main',
+      'args:', '  filer:', '    issue_tracker: github', '  filer-pkg:', '    issue_tracker: linear',
+    ]);
+    assert.throws(() => sync(dir, quiet), /args filer-pkg: filer-pkg reads its arguments from args filer/);
+  });
+
+  test('an empty alias entry still lets the package-name entry give the arguments', () => {
+    gh.commit('pk/filer', {
+      'skills/file/SKILL.md': skill('file'),
+      'skill-solidly.yml': 'name: filer-pkg\nexports:\n  file: skills/file\nparams:\n  issue_tracker: { type: string, default: none }\n',
+    });
+    const dir = consumerWith([
+      'dependencies:', '  filer: pk/filer#main',
+      'args:', '  filer:', '  filer-pkg:', '    issue_tracker: linear',
+    ]);
+    assert.equal(sync(dir, quiet).bindings['filer-pkg'].issue_tracker, 'linear');
+    assert.deepEqual(check(dir), []);
+  });
+
+  test('check fails on an argument added for an unknown param', () => {
+    const dir = withTwoTrackers([]);
+    sync(dir, quiet);
+    assert.deepEqual(check(dir), []);
+    writeFileSync(
+      join(dir, 'skill-solidly.yml'),
+      ['dependencies:', '  loop: pk/loop#main', '  filer: pk/filer#main', 'args:', '  loop:', '    code_review: ./x', ''].join('\n'),
+    );
+    assert.match(check(dir).join('\n'), /args loop\.code_review: loop has no param "code_review" \(it declares issue_tracker, round_cap\)/);
+  });
+
   test('check notices a changed setting', () => {
     const dir = withTwoTrackers(['settings:', '  issue_tracker: github']);
     sync(dir, quiet);

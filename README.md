@@ -107,7 +107,7 @@ workflows:                            # CI workflows to copy into this repo (opt
 | `invocation` | `auto` (default), or `explicit`: only when called by name. Claude Code gets `disable-model-invocation: true`; agents with no such switch don't get the skill at all |
 | `allow_part` | required to put a building block (a package's `parts`) on the menu |
 
-**Where a param's value comes from**, in order: the package's entry under `args`, then a shared `settings` entry of the same name, then the package's default. `resolved.json` records which one won (`sources`). A setting no package declares is an error (likely a typo).
+**Where a param's value comes from**, in order: the package's entry under `args`, then a shared `settings` entry of the same name, then the package's default. `resolved.json` records which one won (`sources`). A setting no package declares is an error (likely a typo), and so is an `args` entry that reaches no param: a key that names no dependency alias or package in the graph, a param that package doesn't declare (the message lists the params it does), or a package-name key for a package whose alias already has its own, non-empty `args` entry (an empty `args.<alias>:` gives nothing, so the name's entry is read). `args` are keyed by dependency alias, or by package name for a package reached through another one.
 
 **Context** keeps repo-specific knowledge (incident lessons, house rules) in your repo or a private repo instead of in the shared skill. The wrapper lists each file with its condition, so the agent reads it only when that applies; `resolved.json` lists it under the skill's directory for skills run without a wrapper.
 
