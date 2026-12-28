@@ -1,4 +1,4 @@
-# skill-solidly:generated from review-loop's workflow "claude-review" (heyhoomin/skills@825e23eacb94:workflows/claude-review.yml).
+# skill-solidly:generated from review-loop's workflow "claude-review" (heyhoomin/skills@d19f23c1a57a:workflows/claude-review.yml).
 # Don't edit this file: change skill-solidly.yml (or the package) and run "skill-solidly sync".
 name: Claude PR Review (reviewer job)
 
@@ -315,8 +315,15 @@ jobs:
           TRIGGER: ${{ steps.trigger.outputs.id }}
           EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
         run: |
-          node "$HELPER/pr-review.mjs" claude-post --repo "$GITHUB_REPOSITORY" --pr "$PR" --round "$ROUND" \
-            ${TRIGGER:+--trigger "$TRIGGER"} --execution-file "${EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
+          out=$(node "$HELPER/pr-review.mjs" claude-post --repo "$GITHUB_REPOSITORY" --pr "$PR" --round "$ROUND" \
+            ${TRIGGER:+--trigger "$TRIGGER"} --execution-file "${EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}")
+          echo "$out"
+          # A reply claude-post refused (not a Claude thread, say) doesn't stop
+          # the review, whose result marker ends the round. Show it on the run.
+          OUT="$out" node -e '
+            for (const r of JSON.parse(process.env.OUT).replies ?? [])
+              if (r.error) console.log(`::warning::reply to comment ${r.to} not posted: ${String(r.error).replace(/[\r\n]+/g, " ")}`);
+          '
 
       # Silent-green guard: the filing agent waits for a result marker, so a
       # run that ends without one must say so on the PR and fail red, not

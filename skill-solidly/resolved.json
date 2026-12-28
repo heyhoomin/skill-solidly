@@ -2,10 +2,10 @@
   "version": 1,
   "checkouts": {
     "heyhoomin/skills": {
-      "sha": "825e23eacb94d3a801959f7705ea101b9e6d4992",
+      "sha": "d19f23c1a57a5bce33f65b756dae6d578451809f",
       "path": "skill-solidly/packages/heyhoomin-skills",
       "requested": [
-        "825e23eacb94d3a801959f7705ea101b9e6d4992"
+        "d19f23c1a57a5bce33f65b756dae6d578451809f"
       ],
       "requestedBy": [
         "(consumer) file-pr",
@@ -41,7 +41,7 @@
     "file-pr": {
       "repo": "heyhoomin/skills",
       "subdir": "skills/file-pr",
-      "sha": "825e23eacb94d3a801959f7705ea101b9e6d4992",
+      "sha": "d19f23c1a57a5bce33f65b756dae6d578451809f",
       "path": "skill-solidly/packages/heyhoomin-skills/skills/file-pr",
       "manifest": "package",
       "requestedBy": [
@@ -51,7 +51,7 @@
     "review-loop": {
       "repo": "heyhoomin/skills",
       "subdir": "skills/review-loop",
-      "sha": "825e23eacb94d3a801959f7705ea101b9e6d4992",
+      "sha": "d19f23c1a57a5bce33f65b756dae6d578451809f",
       "path": "skill-solidly/packages/heyhoomin-skills/skills/review-loop",
       "manifest": "package",
       "requestedBy": [
@@ -72,7 +72,7 @@
     "gh-pr": {
       "repo": "heyhoomin/skills",
       "subdir": "skills/gh-pr",
-      "sha": "825e23eacb94d3a801959f7705ea101b9e6d4992",
+      "sha": "d19f23c1a57a5bce33f65b756dae6d578451809f",
       "path": "skill-solidly/packages/heyhoomin-skills/skills/gh-pr",
       "manifest": "package",
       "requestedBy": [
@@ -82,7 +82,7 @@
     "reviewer-claude": {
       "repo": "heyhoomin/skills",
       "subdir": "skills/reviewer-claude",
-      "sha": "825e23eacb94d3a801959f7705ea101b9e6d4992",
+      "sha": "d19f23c1a57a5bce33f65b756dae6d578451809f",
       "path": "skill-solidly/packages/heyhoomin-skills/skills/reviewer-claude",
       "manifest": "package",
       "requestedBy": [
@@ -102,7 +102,7 @@
     "review-find": {
       "repo": "heyhoomin/skills",
       "subdir": "skills/review-find",
-      "sha": "825e23eacb94d3a801959f7705ea101b9e6d4992",
+      "sha": "d19f23c1a57a5bce33f65b756dae6d578451809f",
       "path": "skill-solidly/packages/heyhoomin-skills/skills/review-find",
       "manifest": "package",
       "requestedBy": [

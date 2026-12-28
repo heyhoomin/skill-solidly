@@ -3,8 +3,8 @@
 # reviewer job's diff shows exactly what changed.
 targets: [claude, codex]
 dependencies:
-  file-pr: heyhoomin/skills/skills/file-pr#825e23eacb94d3a801959f7705ea101b9e6d4992
-  review-loop: heyhoomin/skills/skills/review-loop#825e23eacb94d3a801959f7705ea101b9e6d4992
+  file-pr: heyhoomin/skills/skills/file-pr#d19f23c1a57a5bce33f65b756dae6d578451809f
+  review-loop: heyhoomin/skills/skills/review-loop#d19f23c1a57a5bce33f65b756dae6d578451809f
 enable:
   - file-pr:file-pr
   - review-loop:review-round
