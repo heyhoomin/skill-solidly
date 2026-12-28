@@ -12,5 +12,7 @@ enable:
 args:
   file-pr:
     after_open: review-loop:start-review
+  review-loop:
+    reviewers: [claude, codex, coderabbit]   # CodeRabbit reviews each count's first round only (first_round_only's default)
 workflows:
   review-loop:claude-review: .github/workflows/review-loop-claude-review.yml
