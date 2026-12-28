@@ -250,6 +250,10 @@ versions:
 - every wrapper's generated block matches what sync would write;
 - every vendored workflow matches, byte for byte, what sync would render.
 
+## This repo's own PRs
+
+skill-solidly uses itself: the root [`skill-solidly.yml`](skill-solidly.yml) pins [heyhoomin/skills](https://github.com/heyhoomin/skills)' `file-pr` and `review-loop`, so this repo's PRs go through that review loop, with its Claude reviewer job vendored to `.github/workflows/review-loop-claude-review.yml`. The pin moves in its own PR, which shows the job's diff.
+
 ## Tests
 
 ```sh
