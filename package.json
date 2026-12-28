@@ -3,6 +3,22 @@
   "version": "0.1.0",
   "description": "A package manager for agent skills that uses git submodules as the package format: pinned, flat, referenced not copied, extended by wrapping.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/heyhoomin/skill-solidly.git"
+  },
+  "homepage": "https://github.com/heyhoomin/skill-solidly#readme",
+  "bugs": {
+    "url": "https://github.com/heyhoomin/skill-solidly/issues"
+  },
+  "keywords": [
+    "agent-skills",
+    "claude-code",
+    "codex",
+    "skills",
+    "package-manager",
+    "git-submodules"
+  ],
   "type": "module",
   "bin": {
     "skill-solidly": "./bin/skill-solidly.mjs"
