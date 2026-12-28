@@ -17,12 +17,13 @@ function fileProtocolArgs(url) {
   return url && url.startsWith('file://') ? ['-c', 'protocol.file.allow=always'] : [];
 }
 
-export function git(cwd, args, { url, allowFail = false } = {}) {
+export function git(cwd, args, { url, allowFail = false, maxBuffer } = {}) {
   try {
     return execFileSync('git', [...fileProtocolArgs(url), ...args], {
       cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
+      ...(maxBuffer ? { maxBuffer } : {}),
     }).trim();
   } catch (err) {
     if (allowFail) return null;
@@ -168,11 +169,13 @@ export function objectType(subDir, sha, path) {
 /**
  * One file's diff between two commits of a checkout (`git diff <from> <to> --
  * <path>`), with no external diff driver or text conversion. Fetches the
- * blobs it needs on demand from the checkout's own remote. null when git
- * can't produce it (say the blobs can't be fetched): bump calls this after
+ * blobs it needs on demand from the checkout's own remote. Its output may be
+ * up to DIFF_MAX bytes (not the 1 MiB default). null when git can't produce
+ * it (larger than that, or the blobs can't be fetched): bump calls this after
  * the update is done, so it reports, never throws.
  */
-export function fileDiff(subDir, repo, from, to, path) {
+export const DIFF_MAX = 16 * 1024 * 1024;
+export function fileDiff(subDir, repo, from, to, path, { maxBuffer = DIFF_MAX } = {}) {
   const url = repoUrl(repo);
-  return git(subDir, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', from, to, '--', path], { url, allowFail: true });
+  return git(subDir, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', from, to, '--', path], { url, allowFail: true, maxBuffer });
 }

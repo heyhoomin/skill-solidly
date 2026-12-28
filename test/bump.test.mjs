@@ -276,7 +276,7 @@ describe('bump', () => {
 
     const repos = [{ repo: 'pk/tool', from: c1, to: c2, added: ['x'], dropped: [], changelogs: [{ package: 'tool', path: 'CHANGELOG.md', diff: null }] }];
     const out = formatReport({ repo: 'pk/tool', aliases: ['tool'], ref: c2, why: 'as given', repos, workflows: [], headerOnly: [] });
-    assert.ok(out.includes("    tool's changelog (CHANGELOG.md): diff unavailable (git couldn't read it)"));
+    assert.ok(out.includes("    tool's changelog (CHANGELOG.md): diff unavailable (over 16 MiB, or git couldn't fetch the file)"));
   });
 
   test('a changelog that is a directory, or missing, is named as such and not diffed', () => {
@@ -301,7 +301,7 @@ describe('bump', () => {
     assert.doesNotMatch(out, /secret-ish|a2/);
   });
 
-  test('a changelog diff too large for the output buffer is unavailable, and the bump still reports', () => {
+  test('a changelog diff past the default 1 MiB buffer is shown; one past the limit is unavailable', () => {
     gh.commit('pk/tool', { 'CHANGELOG.md': 'start\n', 'skill-solidly.yml': toolManifest('tool', ['changelog: CHANGELOG.md']) });
     const start = sh(join(gh.tmp, 'work', 'pk', 'tool'), 'rev-parse', 'HEAD');
     const dir = gh.consumer({ 'skill-solidly.yml': consumerManifest(start) });
@@ -311,8 +311,11 @@ describe('bump', () => {
     const lines = [];
     const r = bump(dir, 'tool', undefined, { log: (l) => lines.push(l) });
     assert.equal(resolvedOf(dir).checkouts['pk/tool'].sha, to);
-    assert.equal(r.repos[0].changelogs[0].diff, null);
-    assert.match(lines.join('\n'), /tool's changelog \(CHANGELOG\.md\): diff unavailable/);
+    assert.ok(r.repos[0].changelogs[0].diff.length > 1024 * 1024);
+    assert.match(lines.join('\n'), /tool's changelog \(CHANGELOG\.md\):\n/);
+    // Past the limit it is unavailable, not an error after the update.
+    const sub = join(dir, resolvedOf(dir).checkouts['pk/tool'].path);
+    assert.equal(fileDiff(sub, 'pk/tool', start, to, 'CHANGELOG.md', { maxBuffer: 1024 }), null);
   });
 
   test('a tag with + or @ in its name can be bumped to', () => {

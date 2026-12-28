@@ -5,7 +5,7 @@
 import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import YAML from 'yaml';
-import { commitRange, fileDiff, isSha, objectType, remoteHasCommit, remoteHead, repoUrl, resolveRemoteRef } from './git.mjs';
+import { commitRange, DIFF_MAX, fileDiff, isSha, objectType, remoteHasCommit, remoteHead, repoUrl, resolveRemoteRef } from './git.mjs';
 import { loadConsumer, MANIFEST, parseRef, RESOLVED } from './manifest.mjs';
 import { syncGraph } from './commands.mjs';
 import { workflowBody } from './workflows.mjs';
@@ -225,7 +225,7 @@ export function formatReport(r) {
         continue;
       }
       if (c.diff === null) {
-        lines.push(`    ${c.package}'s changelog (${c.path}): diff unavailable (git couldn't read it)`);
+        lines.push(`    ${c.package}'s changelog (${c.path}): diff unavailable (over ${DIFF_MAX / 1024 / 1024} MiB, or git couldn't fetch the file)`);
         continue;
       }
       if (!c.diff) {
